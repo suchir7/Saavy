@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '../../utils/haptics';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import { AnimatedPressable, StatusBadge } from '../../components/ui';
@@ -149,9 +149,13 @@ function TypingIndicator() {
 }
 
 // ── Main Screen ───────────────────────────────────────────────────
-interface Props { onBack: () => void; onVoice?: () => void }
+interface Props {
+  onBack: () => void;
+  onVoice?: () => void;
+  onRecipeConfirmed?: (dish: string) => void;
+}
 
-export default function AIOrderScreen({ onBack, onVoice }: Props) {
+export default function AIOrderScreen({ onBack, onVoice, onRecipeConfirmed }: Props) {
   const { messages, isChatLoading, sendMessage, clearChat } = useSavvyStore();
   const [input, setInput] = useState('');
   const listRef = useRef<FlatList>(null);
@@ -174,7 +178,8 @@ export default function AIOrderScreen({ onBack, onVoice }: Props) {
       Animated.timing(inputAnim, { toValue: 0.97, duration: 80, useNativeDriver: true }),
       Animated.spring(inputAnim, { toValue: 1, friction: 5, tension: 200, useNativeDriver: true } as any),
     ]).start();
-    await sendMessage(text);
+    const confirmedRecipe = await sendMessage(text);
+    if (confirmedRecipe) onRecipeConfirmed?.(confirmedRecipe);
   };
 
   const handleQuickPrompt = (prompt: string) => {

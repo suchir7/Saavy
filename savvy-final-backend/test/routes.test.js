@@ -16,6 +16,11 @@ let transactionImpl = async (callback) => callback({
   execute: async () => ({ rows: [] }),
   query: async () => [[]],
 });
+let detectIntentImpl = async () => ({ intent: 'general' });
+let parseRecipeImpl = async () => ({ ingredients: [] });
+let suggestMealsImpl = async () => ({ suggestions: [] });
+let searchProductsImpl = async () => [];
+let searchDineoutImpl = async () => [];
 const db = {
   query: (...args) => queryImpl(...args),
   transaction: (...args) => transactionImpl(...args),
@@ -27,23 +32,170 @@ mockModule('../src/utils/logger', { info() {}, warn() {}, error() {}, debug() {}
 mockModule('../src/services/swiggy', {
   getOffers: async () => [],
   searchRestaurants: async () => [],
-  searchProducts: async () => [],
-  searchDineout: async () => [],
+  searchProducts: (...args) => searchProductsImpl(...args),
+  searchDineout: (...args) => searchDineoutImpl(...args),
   fetchFoodCoupons: async () => [],
 });
 mockModule('../src/ai', {
-  detectIntent: async () => ({ intent: 'general' }),
-  parseRecipe: async () => ({ ingredients: [] }),
+  detectIntent: (...args) => detectIntentImpl(...args),
+  parseRecipe: (...args) => parseRecipeImpl(...args),
+  suggestMeals: (...args) => suggestMealsImpl(...args),
   chat: async () => '',
   generateHealthNudge: async () => '',
   scoreAndRank: (results) => results,
   transcribeAudio: async () => '',
 });
 
+test('pantry expiry dates are validated before persistence', async () => {
+  let insertCall;
+  queryImpl = async (sql, params) => {
+    if (sql.startsWith('SELECT household_id')) return [{ household_id: 'home-1' }];
+    insertCall = { sql, params };
+    return [];
+  };
+
+  const invalidRes = response();
+  await handler(pantry, '/', 'post')(
+    { body: { name: 'Milk', total_qty: 1, expires_at: '2026-02-31' }, user: { id: 'user-a' } },
+    invalidRes
+  );
+  assert.equal(invalidRes.statusCode, 400);
+  assert.equal(insertCall, undefined);
+
+  const validRes = response();
+  await handler(pantry, '/', 'post')(
+    { body: { name: 'Milk', total_qty: 1, expires_at: '2026-12-05' }, user: { id: 'user-a' } },
+    validRes
+  );
+  assert.equal(validRes.statusCode, 201);
+  assert.match(insertCall.sql, /expires_at/);
+  assert.equal(insertCall.params[10], '2026-12-05');
+});
+
+test('pantry meal suggestions exclude expired items and use the signed-in household', async () => {
+  let aiInput;
+  suggestMealsImpl = async (items, preferences) => {
+    aiInput = { items, preferences };
+    return { suggestions: [{ dish_name: 'Tomato Dal' }] };
+  };
+  queryImpl = async sql => {
+    if (sql.startsWith('SELECT household_id')) return [{ household_id: 'home-1' }];
+    if (sql.startsWith('SELECT name, current_qty')) return [{ name: 'Tomato', current_qty: 2, unit: 'pcs', expires_at: '2026-12-03' }];
+    if (sql.startsWith('SELECT dietary_preference')) return [{ dietary_preference: 'vegetarian', health_mode: true }];
+    return [];
+  };
+
+  const res = response();
+  await handler(pantry, '/meal-suggestions', 'post')(
+    { body: {}, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(aiInput.items.map(item => item.name), ['Tomato']);
+  assert.deepEqual(aiInput.preferences, { dietaryPreference: 'vegetarian', healthMode: true });
+  assert.match(res.body.suggestions[0].dish_name, /Tomato/);
+});
+
+test('shopping list access is scoped to the requester household', async () => {
+  const calls = [];
+  queryImpl = async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.startsWith('SELECT household_id')) return [{ household_id: 'home-1' }];
+    return [];
+  };
+
+  const res = response();
+  await handler(household, '/shopping-list', 'get')({ user: { id: 'user-a' } }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.match(calls[1].sql, /household_members/);
+  assert.deepEqual(calls[1].params, ['home-1', 'user-a']);
+});
+
+test('duplicate open shopping items return a conflict instead of duplicating groceries', async () => {
+  queryImpl = async sql => {
+    if (sql.startsWith('SELECT household_id')) return [{ household_id: 'home-1' }];
+    return [];
+  };
+
+  const res = response();
+  await handler(household, '/shopping-list', 'post')(
+    { body: { name: 'Milk', quantity: 1, unit: 'L' }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.error, /already on/);
+});
+
+test('Dineout search uses saved city and passes validated filters to Swiggy', async () => {
+  let searchArgs;
+  searchDineoutImpl = async (args, token) => {
+    searchArgs = { args, token };
+    return [{ id: 'rest-1', name: 'Test Restaurant' }];
+  };
+  queryImpl = async sql => {
+    if (sql.startsWith('SELECT city')) return [{ city: 'Pune', swiggy_access_token: null }];
+    return [];
+  };
+
+  const res = response();
+  await handler(dineout, '/search', 'post')(
+    { body: { query: 'dosa', cuisine: 'South Indian', budget_per_person: 250, min_rating: 4 }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(searchArgs.args.location, 'Pune');
+  assert.equal(searchArgs.args.budget, 250);
+  assert.equal(searchArgs.args.minRating, 4);
+  assert.equal(searchArgs.token, null);
+});
+
+test('readiness endpoint reports database failures without exposing details', async () => {
+  queryImpl = async () => { throw new Error('private database connection detail'); };
+
+  const res = response();
+  await handler(health, '/ready', 'get')({}, res);
+
+  assert.equal(res.statusCode, 503);
+  assert.deepEqual(res.body, { status: 'not_ready', database: 'unavailable' });
+  assert.equal(JSON.stringify(res.body).includes('private database'), false);
+});
+
+test('profile updates reject invalid types and accept a validated saved city', async () => {
+  let update;
+  queryImpl = async (sql, params) => {
+    update = { sql, params };
+    return [];
+  };
+
+  const invalidRes = response();
+  await handler(user, '/me', 'patch')(
+    { body: { health_mode: 'false' }, user: { id: 'user-a' } },
+    invalidRes
+  );
+  assert.equal(invalidRes.statusCode, 400);
+  assert.equal(update, undefined);
+
+  const validRes = response();
+  await handler(user, '/me', 'patch')(
+    { body: { city: '  Pune  ' }, user: { id: 'user-a' } },
+    validRes
+  );
+  assert.equal(validRes.statusCode, 200);
+  assert.deepEqual(update.params, ['Pune', 'user-a']);
+});
+
 const pantry = require('../src/routes/pantry');
 const ai = require('../src/routes/ai');
+const recipeRoute = require('../src/routes/recipe');
 const offer = require('../src/routes/offer');
 const household = require('../src/routes/household');
+const dineout = require('../src/routes/dineout');
+const health = require('../src/routes/health');
+const user = require('../src/routes/user');
 
 function handler(router, routePath, method) {
   const layer = router.stack.find(item => item.route?.path === routePath && item.route.methods[method]);
@@ -130,6 +282,99 @@ test('AI intent never updates a session that is not owned by the requester', asy
   assert.equal(res.statusCode, 200);
   assert.ok(calls.some(call => call.sql.startsWith('INSERT INTO ai_sessions') && call.params[1] === 'user-a'));
   assert.equal(calls.some(call => call.sql.startsWith('UPDATE ai_sessions')), false);
+});
+
+test('recipe and undecided food intents do not search groceries before confirmation', async () => {
+  const recipe = {
+    dish_name: 'Paneer Butter Masala',
+    servings: 2,
+    ingredients: [{ name: 'Paneer', qty: 250, unit: 'g' }],
+    instructions: ['Cook the masala, add paneer, and simmer.'],
+  };
+  let productSearches = 0;
+  detectIntentImpl = async () => ({ intent: 'recipe_cart', dish: 'paneer butter masala' });
+  parseRecipeImpl = async () => recipe;
+  searchProductsImpl = async () => { productSearches += 1; return []; };
+  queryImpl = async () => [];
+
+  const res = response();
+  await handler(ai, '/intent', 'post')(
+    { body: { message: 'I am planning to make paneer butter masala' }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.recipe, recipe);
+  assert.equal(productSearches, 0);
+
+  detectIntentImpl = async () => ({ intent: 'choose_food_mode', dish: 'paneer butter masala' });
+  const choiceRes = response();
+  await handler(ai, '/intent', 'post')(
+    { body: { message: 'I want to eat paneer butter masala' }, user: { id: 'user-a' } },
+    choiceRes
+  );
+  assert.equal(choiceRes.statusCode, 200);
+  assert.equal(choiceRes.body.intent.intent, 'choose_food_mode');
+  assert.equal(productSearches, 0);
+
+  detectIntentImpl = async () => ({ intent: 'general' });
+  parseRecipeImpl = async () => ({ ingredients: [] });
+  searchProductsImpl = async () => [];
+});
+
+test('recipe pantry matching ignores zero-stock and expired ingredients', async () => {
+  const statements = [];
+  let productSearches = 0;
+  parseRecipeImpl = async () => ({
+    dish_name: 'Tomato Rice',
+    servings: 2,
+    ingredients: [{ name: 'Tomato', qty: 2, unit: 'pcs' }],
+    instructions: ['Wash rice.', 'Cook vegetables.', 'Simmer until tender.'],
+  });
+  queryImpl = async sql => {
+    statements.push(sql);
+    if (sql.startsWith('SELECT household_id')) return [{ household_id: 'home-1' }];
+    return [];
+  };
+  searchProductsImpl = async () => { productSearches += 1; return []; };
+
+  const res = response();
+  await handler(recipeRoute, '/parse', 'post')(
+    { body: { dish_name: 'Tomato Rice', servings: 2 }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.ok(statements.some(sql => sql.includes('expires_at >= CURRENT_DATE') && sql.includes('current_qty > 0')));
+  assert.equal(productSearches, 1);
+});
+
+test('recipe parse exposes AI provider failures instead of returning placeholder ingredients', async () => {
+  let parseCalls = 0;
+  parseRecipeImpl = async () => {
+    parseCalls += 1;
+    const error = new Error('AI recipe generation failed');
+    error.code = 'AI_PROVIDER_UNAVAILABLE';
+    throw error;
+  };
+
+  const invalidRes = response();
+  await handler(recipeRoute, '/parse', 'post')(
+    { body: { dish_name: 'Dal', servings: 0 }, user: { id: 'user-a' } },
+    invalidRes
+  );
+  assert.equal(invalidRes.statusCode, 400);
+  assert.equal(parseCalls, 0);
+
+  const failedRes = response();
+  await handler(recipeRoute, '/parse', 'post')(
+    { body: { dish_name: 'Dal', servings: 2 }, user: { id: 'user-a' } },
+    failedRes
+  );
+  assert.equal(failedRes.statusCode, 503);
+  assert.equal(failedRes.body.error, 'AI recipe generation failed');
+  assert.equal(parseCalls, 1);
+  parseRecipeImpl = async () => ({ ingredients: [] });
 });
 
 test('offer matching uses the connected token and respects minimum spend and cart total', async () => {

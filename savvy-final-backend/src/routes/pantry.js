@@ -13,6 +13,7 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { authenticate } = require('../middleware/auth');
 const { query, transaction } = require('../models/db');
+const { suggestMeals } = require('../ai');
 const swiggy = require('../services/swiggy');
 const logger = require('../utils/logger');
 
@@ -35,6 +36,12 @@ async function getUserHousehold(userId) {
   return rows[0]?.household_id || null;
 }
 
+function isValidDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 // ─── GET / ────────────────────────────────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
@@ -45,6 +52,49 @@ router.get('/', async (req, res) => {
   } catch (err) {
     logger.error('Pantry GET error:', err.message);
     res.status(500).json({ error: 'Failed to fetch pantry' });
+  }
+});
+
+// ─── POST /meal-suggestions ───────────────────────────────────────────────────
+router.post('/meal-suggestions', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'Join or create a household to use pantry meal planning.' });
+
+    const { dietary_preference } = req.body;
+    const allowedPreferences = ['none', 'vegetarian', 'vegan', 'high_protein', 'low_oil'];
+    if (dietary_preference !== undefined && !allowedPreferences.includes(dietary_preference)) {
+      return res.status(400).json({ error: 'dietary_preference is invalid' });
+    }
+
+    const [pantry, profile] = await Promise.all([
+      query(
+        `SELECT name, current_qty, unit, expires_at
+         FROM pantry_items
+         WHERE household_id = ? AND current_qty > 0
+           AND (expires_at IS NULL OR expires_at >= CURRENT_DATE)
+         ORDER BY CASE WHEN expires_at IS NULL THEN 1 ELSE 0 END, expires_at ASC
+         LIMIT 40`,
+        [householdId]
+      ),
+      query(`SELECT dietary_preference, health_mode FROM users WHERE id = ?`, [req.user.id]),
+    ]);
+    if (pantry.length === 0) {
+      return res.status(409).json({ error: 'Your pantry has no available items yet. Add ingredients to get meal ideas.' });
+    }
+
+    const preference = dietary_preference || profile[0]?.dietary_preference || 'none';
+    const result = await suggestMeals(pantry, {
+      dietaryPreference: preference,
+      healthMode: Boolean(profile[0]?.health_mode),
+    });
+    res.json({ ...result, pantry_item_count: pantry.length });
+  } catch (err) {
+    logger.error('Pantry meal suggestions error:', err.message);
+    const status = err.code === 'AI_PROVIDER_UNAVAILABLE' ? 503 : 500;
+    res.status(status).json({
+      error: status === 503 ? err.message : 'Failed to generate pantry meal suggestions',
+    });
   }
 });
 
@@ -136,12 +186,13 @@ router.post('/', async (req, res) => {
     const householdId = await getUserHousehold(req.user.id);
     if (!householdId) return res.status(404).json({ error: 'No household found' });
 
-    const { name, category, unit, total_qty, instamart_item_id, depletion_rate, auto_refill = true } = req.body;
+    const { name, category, unit, total_qty, instamart_item_id, depletion_rate, expires_at, auto_refill = true } = req.body;
     const totalQty = total_qty;
     const depletionRate = depletion_rate === undefined ? null : depletion_rate;
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 120 ||
         !Number.isFinite(totalQty) || totalQty <= 0 ||
         (depletionRate !== null && (!Number.isFinite(depletionRate) || depletionRate <= 0)) ||
+        (expires_at !== undefined && expires_at !== null && !isValidDateOnly(expires_at)) ||
         typeof auto_refill !== 'boolean') {
       return res.status(400).json({ error: 'Provide a valid name, positive total_qty and depletion_rate, and boolean auto_refill' });
     }
@@ -155,9 +206,9 @@ router.post('/', async (req, res) => {
 
     const id = uuidv4();
     await query(
-      `INSERT INTO pantry_items (id, household_id, instamart_item_id, name, category, unit, total_qty, current_qty, depletion_rate, estimated_empty_at, auto_refill, last_restocked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-      [id, householdId, instamart_item_id||null, name.trim(), category||null, unit||null, totalQty, totalQty, depletionRate, estimated_empty_at, auto_refill]
+      `INSERT INTO pantry_items (id, household_id, instamart_item_id, name, category, unit, total_qty, current_qty, depletion_rate, estimated_empty_at, expires_at, auto_refill, last_restocked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [id, householdId, instamart_item_id||null, name.trim(), category||null, unit||null, totalQty, totalQty, depletionRate, estimated_empty_at, expires_at || null, auto_refill]
     );
     res.status(201).json({ message: 'Item added to pantry', id });
   } catch (err) {
@@ -169,7 +220,7 @@ router.post('/', async (req, res) => {
 // ─── PUT /:id ─────────────────────────────────────────────────────────────────
 router.put('/:id', async (req, res) => {
   try {
-    const { current_qty, total_qty, depletion_rate, auto_refill } = req.body;
+    const { current_qty, total_qty, depletion_rate, auto_refill, expires_at } = req.body;
     const fields = [], values = [];
     if (current_qty !== undefined) {
       const currentQty = current_qty;
@@ -189,6 +240,10 @@ router.put('/:id', async (req, res) => {
     if (auto_refill !== undefined) {
       if (typeof auto_refill !== 'boolean') return res.status(400).json({ error: 'auto_refill must be a boolean' });
       fields.push('auto_refill = ?'); values.push(auto_refill);
+    }
+    if (expires_at !== undefined) {
+      if (expires_at !== null && !isValidDateOnly(expires_at)) return res.status(400).json({ error: 'expires_at must be a valid YYYY-MM-DD date or null' });
+      fields.push('expires_at = ?'); values.push(expires_at);
     }
     if (!fields.length) return res.status(400).json({ error: 'No fields to update' });
     const existing = await query(

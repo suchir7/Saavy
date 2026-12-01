@@ -34,13 +34,28 @@ async function updateProfileHandler(req, res) {
   try {
     const allowed = ['name', 'phone', 'health_mode', 'dietary_preference',
                      'preferred_payment', 'payment_handle', 'city', 'cook_streak_limit'];
+    const dietaryPreferences = ['none', 'vegetarian', 'vegan', 'high_protein', 'low_oil'];
+    const paymentMethods = ['upi', 'credit_card', 'debit_card', 'wallet'];
+    const validators = {
+      name: value => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 100,
+      phone: value => value === null || (typeof value === 'string' && /^[+\d -]{7,15}$/.test(value)),
+      health_mode: value => typeof value === 'boolean',
+      dietary_preference: value => dietaryPreferences.includes(value),
+      preferred_payment: value => paymentMethods.includes(value),
+      payment_handle: value => value === null || (typeof value === 'string' && value.length <= 100),
+      city: value => typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 80,
+      cook_streak_limit: value => Number.isInteger(value) && value >= 1 && value <= 30,
+    };
     const fields = [];
     const values = [];
 
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
+        if (!validators[key](req.body[key])) {
+          return res.status(400).json({ error: `Invalid value for ${key}` });
+        }
         fields.push(`${key} = ?`);
-        values.push(key === 'health_mode' ? Boolean(req.body[key]) : req.body[key]);
+        values.push(['name', 'city'].includes(key) ? req.body[key].trim() : req.body[key]);
       }
     }
 

@@ -17,6 +17,7 @@ export interface PantryItemAPI {
   refill_threshold: number;
   depletion_rate: number | null;
   estimated_empty_at: string | null;
+  expires_at: string | null;
   auto_refill: boolean;
   last_restocked_at: string;
 }
@@ -28,7 +29,15 @@ export interface AddPantryItemPayload {
   total_qty: number;
   instamart_item_id?: string;
   depletion_rate?: number;
+  expires_at?: string | null;
   auto_refill?: boolean;
+}
+
+export interface MealSuggestion {
+  dish_name: string;
+  cuisine: string;
+  reason: string;
+  uses_ingredients: string[];
 }
 
 // ─── Fetch all items ───────────────────────────────────────────────────────────
@@ -49,10 +58,24 @@ export async function addPantryItem(payload: AddPantryItemPayload): Promise<stri
   return data.id;
 }
 
+export async function getMealSuggestions(): Promise<{
+  suggestions: MealSuggestion[];
+  ai_provider: string;
+}> {
+  const { data } = await api.post('/pantry/meal-suggestions', {});
+  return data;
+}
+
 // ─── Update item ───────────────────────────────────────────────────────────────
 export async function updatePantryItem(
   id: string,
-  updates: Partial<{ current_qty: number; total_qty: number; depletion_rate: number; auto_refill: boolean }>
+  updates: Partial<{
+    current_qty: number;
+    total_qty: number;
+    depletion_rate: number;
+    expires_at: string | null;
+    auto_refill: boolean;
+  }>
 ) {
   await api.put(`/pantry/${id}`, updates);
 }

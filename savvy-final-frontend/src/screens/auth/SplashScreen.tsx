@@ -1,26 +1,24 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, Animated, Platform,
-  Dimensions, StatusBar,
+  View, Text, StyleSheet, Animated, Platform, StatusBar,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
 import { RootStackParamList } from '../../types';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import { DarkButton, GhostButton } from '../../components/ui';
 
-const { width: W, height: H } = Dimensions.get('window');
-
 type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'Splash'> };
 
-interface FeatPill { label: string; dotColor: string; align: 'left' | 'right' | 'center'; delay: number }
+interface FeatPill { label: string; dotColor: string; delay: number }
 
 const PILLS: FeatPill[] = [
-  { label: 'Order Food',    dotColor: Colors.orange, align: 'left',   delay: 600 },
-  { label: 'Smart Pantry', dotColor: Colors.green,  align: 'right',  delay: 800 },
-  { label: 'Split Bills',  dotColor: Colors.purple, align: 'center', delay: 1000 },
+  { label: 'Order Food', dotColor: Colors.orange, delay: 600 },
+  { label: 'Smart Pantry', dotColor: Colors.green, delay: 800 },
+  { label: 'Split Bills', dotColor: Colors.purple, delay: 1000 },
 ];
 
 export default function SplashScreen({ navigation }: Props) {
@@ -36,10 +34,6 @@ export default function SplashScreen({ navigation }: Props) {
   }))).current;
   const cardOpacity  = useRef(new Animated.Value(0)).current;
   const cardTranslY  = useRef(new Animated.Value(30)).current;
-
-  // ── Orb pulse ────────────────────────────────────────────────────
-  const orbPulse1 = useRef(new Animated.Value(1)).current;
-  const orbPulse2 = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     // Logo in
@@ -65,67 +59,42 @@ export default function SplashScreen({ navigation }: Props) {
       Animated.spring(cardTranslY, { toValue: 0, friction: 8, tension: 60, delay: 1200, useNativeDriver: true } as any),
     ]).start();
 
-    // Orb pulse loop
-    const pulse = (anim: Animated.Value, delay: number) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(anim, { toValue: 1.08, duration: 3200, useNativeDriver: true, delay }),
-          Animated.timing(anim, { toValue: 1,    duration: 3200, useNativeDriver: true }),
-        ])
-      ).start();
-    pulse(orbPulse1, 0);
-    pulse(orbPulse2, 1600);
   }, []);
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="light-content" />
-
-      {/* Background gradient */}
-      <LinearGradient colors={Colors.gradientDark} style={StyleSheet.absoluteFill} />
-
-      {/* Orbs */}
-      <Animated.View style={[styles.orb1, { transform: [{ scale: orbPulse1 }] }]} />
-      <Animated.View style={[styles.orb2, { transform: [{ scale: orbPulse2 }] }]} />
-      <Animated.View style={styles.orb3} />
-
-      {/* Dot grid */}
-      <View style={styles.dotGrid} />
+      <StatusBar barStyle="dark-content" />
+      <LinearGradient colors={['#F8F4EC', '#EAF0E8']} style={StyleSheet.absoluteFill} />
 
       {/* ── Top section: logo + pills ── */}
       <SafeAreaView style={styles.top} edges={['top']}>
-        {/* Logo mark */}
-        <Animated.View style={[styles.iconWrap, { opacity: logoOpacity, transform: [{ translateY: logoTranslY }] }]}>
-          <LinearGradient
-            colors={['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.06)']}
-            style={styles.iconGradient}
-          >
-            {/* Savvy icon — stylised person + glow */}
-            <Text style={styles.iconText}>S</Text>
-          </LinearGradient>
-        </Animated.View>
+        <View style={styles.brandLockup}>
+          <Animated.View style={[styles.iconWrap, { opacity: logoOpacity, transform: [{ translateY: logoTranslY }] }]}>
+            <LinearGradient colors={['#FF8754', '#E84F25']} style={styles.iconGradient}>
+              <Text style={styles.iconText}>S</Text>
+            </LinearGradient>
+          </Animated.View>
+          <Animated.Text style={[
+            styles.wordmark,
+            { opacity: wordOpacity, transform: [{ scale: wordScale }] },
+          ]}>
+            Savvy
+          </Animated.Text>
+        </View>
 
-        {/* Wordmark */}
-        <Animated.Text style={[
-          styles.wordmark,
-          { opacity: wordOpacity, transform: [{ scale: wordScale }] },
-        ]}>
-          Savvy
-        </Animated.Text>
+        <View style={styles.heroArtwork}>
+          <HeroArtwork />
+        </View>
 
         {/* Floating feature pills */}
         <View style={styles.pillContainer}>
           {PILLS.map((pill, i) => {
             const anim = pillAnims[i];
-            const alignStyle =
-              pill.align === 'right'  ? { alignSelf: 'flex-end' as const }  :
-              pill.align === 'center' ? { alignSelf: 'center'   as const }  :
-                                        { alignSelf: 'flex-start' as const };
             return (
               <Animated.View
                 key={pill.label}
                 style={[
-                  alignStyle,
+                  styles.pillItem,
                   {
                     opacity: anim.opacity,
                     transform: [
@@ -171,6 +140,30 @@ export default function SplashScreen({ navigation }: Props) {
   );
 }
 
+function HeroArtwork() {
+  return (
+    <Svg width="100%" height="100%" viewBox="0 0 360 220">
+      <Ellipse cx="180" cy="190" rx="88" ry="13" fill="#65745E" opacity="0.12" />
+      <Circle cx="180" cy="102" r="87" fill="#FFFFFF" stroke="#E7DED0" strokeWidth="2" />
+      <Circle cx="180" cy="102" r="72" fill="#F8F3E9" stroke="#EFE6D9" strokeWidth="1.5" />
+      <Ellipse cx="180" cy="104" rx="53" ry="43" fill="#D8854A" />
+      <Ellipse cx="180" cy="104" rx="44" ry="34" fill="#E4A75D" />
+      <Path d="M145 97c9-11 20-15 35-14 14 1 25 7 34 17-11 10-22 15-35 15-14 0-25-6-34-18z" fill="#B95E36" />
+      <Circle cx="155" cy="96" r="9" fill="#F2D59B" />
+      <Circle cx="186" cy="88" r="8" fill="#F5E5BD" />
+      <Circle cx="205" cy="108" r="8" fill="#F2D59B" />
+      <Circle cx="175" cy="119" r="8" fill="#F6E8C9" />
+      <Circle cx="164" cy="111" r="4" fill="#63834E" />
+      <Circle cx="195" cy="99" r="4" fill="#63834E" />
+      <Circle cx="185" cy="124" r="4" fill="#63834E" />
+      <Path d="M129 73c13-19 29-29 48-31-5 17-17 30-38 38" fill="#6F8D63" />
+      <Path d="M231 130c-12 18-28 29-47 32 5-18 17-30 38-39" fill="#7E9A6E" />
+      <Circle cx="127" cy="137" r="7" fill="#E77A58" />
+      <Circle cx="231" cy="70" r="6" fill="#E77A58" />
+    </Svg>
+  );
+}
+
 function BottomContent({ navigation }: Pick<Props, 'navigation'>) {
   return (
     <SafeAreaView style={styles.bottomInner} edges={['bottom']}>
@@ -202,98 +195,87 @@ function BottomContent({ navigation }: Pick<Props, 'navigation'>) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: Colors.ink },
-
-  orb1: {
-    position: 'absolute', width: 300, height: 300, borderRadius: 150,
-    backgroundColor: 'rgba(255,100,40,0.28)',
-    top: -90, right: -70,
-    // blur via opacity layers
-  },
-  orb2: {
-    position: 'absolute', width: 230, height: 230, borderRadius: 115,
-    backgroundColor: 'rgba(80,130,255,0.16)',
-    bottom: H * 0.35, left: -55,
-  },
-  orb3: {
-    position: 'absolute', width: 150, height: 150, borderRadius: 75,
-    backgroundColor: 'rgba(170,90,255,0.13)',
-    top: '45%', left: '38%',
-  },
-  dotGrid: {
-    position: 'absolute', inset: 0,
-    // simulated with opacity overlay; real dot pattern done via canvas on native
-    backgroundColor: 'transparent',
-  },
+  root: { flex: 1, backgroundColor: '#F8F4EC' },
 
   top: {
     flex: 1,
     alignItems: 'center',
-    paddingTop: Spacing['2xl'],
+    justifyContent: 'center',
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.md,
     paddingHorizontal: Spacing.xl,
   },
-  iconWrap: { marginBottom: Spacing.md },
+  brandLockup: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm },
+  iconWrap: { marginRight: 11 },
   iconGradient: {
-    width: 72, height: 72, borderRadius: 22,
+    width: 54, height: 54, borderRadius: 17,
     alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)',
   },
   iconText: {
     fontFamily: Typography.display,
-    fontSize: 36, color: '#fff', letterSpacing: -1,
+    fontSize: 29, color: '#fff', letterSpacing: -1,
   },
   wordmark: {
     fontFamily: Typography.display,
-    fontSize: 38, color: '#fff',
+    fontSize: 36, color: Colors.ink,
     letterSpacing: -1.5, lineHeight: 44,
-    marginBottom: Spacing['2xl'],
+    marginBottom: 0,
   },
+  heroArtwork: { width: '100%', maxWidth: 330, height: 190, marginBottom: Spacing.sm },
 
   pillContainer: {
     width: '100%',
-    gap: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
   },
+  pillItem: { alignSelf: 'center' },
   pillBlur: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    paddingVertical: 10,
-    paddingHorizontal: 18,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
     borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    borderColor: 'rgba(16,27,45,0.10)',
     overflow: 'hidden',
   },
   pillAndroid: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    paddingVertical: 10,
-    paddingHorizontal: 18,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
     borderRadius: Radius.full,
-    backgroundColor: 'rgba(255,255,255,0.11)',
+    backgroundColor: 'rgba(255,255,255,0.78)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    borderColor: 'rgba(16,27,45,0.10)',
   },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
   pillText: {
     fontFamily: Typography.medium,
-    fontSize: 13, color: 'rgba(255,255,255,0.82)',
+    fontSize: 12, color: 'rgba(16,27,45,0.82)',
   },
 
   bottomCard: {
     borderTopWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderColor: 'rgba(255,255,255,0.12)',
     overflow: 'hidden',
+    backgroundColor: Colors.ink,
   },
   bottomBlur: {},
   bottomAndroid: {
-    backgroundColor: 'rgba(12,12,14,0.62)',
+    backgroundColor: Colors.ink,
   },
   bottomInner: {
     paddingHorizontal: Spacing.xl,
-    paddingTop: Spacing.xl,
-    paddingBottom: Spacing.sm,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.xs,
   },
 
   eyebrow: {
@@ -328,7 +310,7 @@ const styles = StyleSheet.create({
   },
   body: {
     fontFamily: Typography.regular,
-    fontSize: 12, color: 'rgba(255,255,255,0.36)',
-    lineHeight: 19, marginBottom: Spacing.xl,
+    fontSize: 12, color: 'rgba(255,255,255,0.62)',
+    lineHeight: 18, marginBottom: Spacing.md,
   },
 });

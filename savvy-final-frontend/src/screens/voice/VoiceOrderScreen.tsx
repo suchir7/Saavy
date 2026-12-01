@@ -11,22 +11,44 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '../../utils/haptics';
 import { Colors, Typography, Radius } from '../../constants/theme';
 import api from '../../services/api';
+import { RecipePreview } from '../../services/aiService';
 
 type Phase = 'idle' | 'recording' | 'processing' | 'result';
 
 interface AIResult {
   intent: { intent: string; dish?: string; budget_inr?: number; dietary?: string };
   results: any[];
+  recipe?: RecipePreview;
   reply?: string;
 }
 
-export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
+interface Props {
+  onBack?: () => void;
+  onRecipeConfirmed?: (dish: string) => void;
+}
+
+function getVoiceFoodMode(message: string): 'order' | 'cook' | null {
+  const answer = message.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+  if (/^(order|order it|i(?:'ll| will| want to) order(?: it)?|let's order|lets order|buy it|delivery)\b/.test(answer)) return 'order';
+  if (/^(cook|cook it|i(?:'ll| will| want to) cook(?: it)?|i(?:'ll| will| want to) make it|let's cook|lets cook|at home)\b/.test(answer)) return 'cook';
+  return null;
+}
+
+function formatVoiceRecipe(recipe: RecipePreview): string {
+  const ingredients = recipe.ingredients.map(item => `• ${item.name} — ${item.qty} ${item.unit}`).join('\n');
+  const steps = recipe.instructions.slice(0, 6).map((step, index) => `${index + 1}. ${step}`).join('\n');
+  return `🍳 ${recipe.dish_name} · ${recipe.servings} servings\n\nIngredients\n${ingredients}\n\nQuick method\n${steps}\n\nSay “OK” to review the missing groceries in Recipe → Cart.`;
+}
+
+export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
   const [phase, setPhase]         = useState<Phase>('idle');
   const [transcript, setTranscript] = useState('');
   const [aiResult, setAIResult]   = useState<AIResult | null>(null);
+  const [pendingFoodChoice, setPendingFoodChoice] = useState<{ dish: string | null; mode: 'order' | 'cook' | null; context: string } | null>(null);
+  const [pendingRecipeDish, setPendingRecipeDish] = useState<string | null>(null);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
@@ -75,11 +97,82 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
       const recognizedText = await transcribeAudio(uri);
       setTranscript(recognizedText);
 
-      // Send to AI
+      const answer = recognizedText.trim().toLowerCase().replace(/[.!?]+$/, '');
+      if (pendingRecipeDish && /^(yes|yeah|yep|ok|okay|sure|go ahead|proceed)$/.test(answer)) {
+        setPendingRecipeDish(null);
+        setAIResult({
+          intent: { intent: 'recipe_cart', dish: pendingRecipeDish },
+          results: [],
+          reply: `Opening Recipe → Cart for ${pendingRecipeDish}. Review the missing ingredients there before adding them.`,
+        });
+        setPhase('result');
+        onRecipeConfirmed?.(pendingRecipeDish);
+        return;
+      }
+
+      let requestMessage = recognizedText;
+      if (pendingRecipeDish && /^(no|nope|cancel|not now|maybe later)$/.test(answer)) {
+        setPendingRecipeDish(null);
+        setAIResult({ intent: { intent: 'recipe_cart', dish: pendingRecipeDish }, results: [], reply: 'No problem — I will not prepare a grocery cart.' });
+        setPhase('result');
+        return;
+      }
+      if (pendingRecipeDish) {
+        setAIResult({
+          intent: { intent: 'recipe_cart', dish: pendingRecipeDish },
+          results: [],
+          reply: `Say “OK” to review the cart for ${pendingRecipeDish}, or “Cancel” to stop.`,
+        });
+        setPhase('result');
+        return;
+      }
+
+      if (pendingFoodChoice) {
+        if (/^(no|nope|cancel|not now|maybe later)$/.test(answer)) {
+          setPendingFoodChoice(null);
+          setAIResult({ intent: { intent: 'general' }, results: [], reply: 'No problem. Tell me what you would like to eat whenever you are ready.' });
+          setPhase('result');
+          return;
+        }
+        const mode = pendingFoodChoice.mode || getVoiceFoodMode(recognizedText);
+        if (!mode) {
+          setAIResult({
+            intent: { intent: 'choose_food_mode', dish: pendingFoodChoice.dish || undefined },
+            results: [],
+            reply: `Would you like to ${pendingFoodChoice.dish ? `order ${pendingFoodChoice.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`,
+          });
+          setPhase('result');
+          return;
+        }
+        const detail = pendingFoodChoice.mode
+          ? recognizedText.trim()
+          : recognizedText.replace(/^(?:(?:i'll|i will|i want to|let's|lets)\s+)?(?:order|buy|cook|make|prepare)(?:\s+(?:it|at home))?\s*/i, '').trim();
+        const dish = detail || pendingFoodChoice.dish;
+        if (!dish) {
+          setPendingFoodChoice({ dish: null, mode, context: pendingFoodChoice.context });
+          setAIResult({
+            intent: { intent: 'choose_food_mode' },
+            results: [],
+            reply: `Sure — what would you like to ${mode}?`,
+          });
+          setPhase('result');
+          return;
+        }
+        requestMessage = `I want to ${mode} ${dish}. Preserve any constraints from the original request: ${pendingFoodChoice.context}`;
+        setPendingFoodChoice(null);
+      }
+
       const { data } = await api.post('/ai/intent', {
-        message: recognizedText,
+        message: requestMessage,
         input_mode: 'voice',
       });
+      if (data.intent?.intent === 'choose_food_mode') {
+        setPendingFoodChoice({ dish: data.intent.dish || null, mode: null, context: recognizedText });
+        data.reply = `Would you like to ${data.intent.dish ? `order ${data.intent.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`;
+      } else if (data.intent?.intent === 'recipe_cart' && data.recipe) {
+        setPendingRecipeDish(data.recipe.dish_name);
+        data.reply = formatVoiceRecipe(data.recipe);
+      }
       setAIResult(data);
       setPhase('result');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -110,16 +203,11 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
     return data.text.trim();
   };
 
-  const reset = () => {
-    setPhase('idle');
-    setTranscript('');
-    setAIResult(null);
-  };
-
   const intentLabel: Record<string, string> = {
     order_food: '🍜 Food Order',
     order_grocery: '🛒 Grocery',
-    recipe: '🍳 Recipe',
+    recipe_cart: '🍳 Recipe',
+    choose_food_mode: '🍽️ Order or Cook?',
     check_offers: '🎟️ Offers',
     general: '💬 General',
   };
@@ -141,27 +229,27 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
           <Animated.View style={[s.pulseRing, { transform: [{ scale: pulseAnim }], opacity: phase === 'recording' ? 0.3 : 0 }]} />
           <TouchableOpacity
             style={[s.mic, phase === 'recording' && s.micActive]}
-            onPress={phase === 'idle' ? startRecording : phase === 'recording' ? stopRecording : reset}
+            onPress={phase === 'recording' ? stopRecording : startRecording}
             disabled={phase === 'processing'}
             activeOpacity={0.8}
           >
             {phase === 'processing'
               ? <ActivityIndicator color="#fff" size="large" />
-              : <Text style={s.micEmoji}>{phase === 'recording' ? '⏹' : phase === 'result' ? '↺' : '🎤'}</Text>}
+              : <Text style={s.micEmoji}>{phase === 'recording' ? '⏹' : '🎤'}</Text>}
           </TouchableOpacity>
 
           <Text style={s.phaseLabel}>
             {phase === 'idle' && 'Tap to speak your order'}
             {phase === 'recording' && 'Listening... tap to stop'}
             {phase === 'processing' && 'Processing your voice...'}
-            {phase === 'result' && 'Tap mic to try again'}
+            {phase === 'result' && 'Tap to reply or speak another request'}
           </Text>
 
           {/* Examples */}
           {phase === 'idle' && (
             <View style={s.examples}>
               {[
-                '"I want biryani, under ₹200"',
+                '"Order biryani, under ₹200"',
                 '"Get me dal and rice from Instamart"',
                 '"What coupons are available?"',
                 '"I want to cook butter chicken tonight"',

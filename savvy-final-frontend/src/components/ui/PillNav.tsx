@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '../../utils/haptics';
 import { Colors, Typography, Shadows, Radius } from '../../constants/theme';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 
@@ -117,15 +117,15 @@ export const PillNav: React.FC<PillNavProps> = ({ activeTab, onTabPress }) => {
   const Container = Platform.OS === 'ios' ? BlurView : View;
   const containerProps = Platform.OS === 'ios'
     ? { intensity: 72, tint: 'light' as const }
-    : { style: { backgroundColor: 'rgba(255,255,255,0.28)' } };
+    : {};
 
   return (
     <View style={styles.wrapper}>
-      <Container {...containerProps} style={styles.pill}>
+      <Container {...containerProps} style={[styles.pill, Platform.OS === 'android' && styles.androidPill]}>
         {NAV_ITEMS.map((item, index) => {
           if (item.key === 'AI') {
             return (
-              <Animated.View key="AI" style={{ transform: [{ scale: fabScale }] }}>
+              <Animated.View key="AI" style={[styles.fabColumn, { transform: [{ scale: fabScale }] }]}>
                 <TouchableOpacity onPress={handleFabPress} activeOpacity={0.9} style={styles.fabWrap}>
                   <LinearGradient
                     colors={['#FF7A45', '#E8461A']}
@@ -141,7 +141,7 @@ export const PillNav: React.FC<PillNavProps> = ({ activeTab, onTabPress }) => {
           }
           const active = activeTab === item.key;
           return (
-            <Animated.View key={item.key} style={{ transform: [{ scale: tabScales[index] }] }}>
+            <Animated.View key={item.key} style={[styles.navColumn, { transform: [{ scale: tabScales[index] }] }]}>
               <TouchableOpacity
                 onPress={() => handlePress(item.key, index)}
                 style={styles.navItem}
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
     borderRadius: Radius.full,
     paddingVertical: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 6,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.72)',
     overflow: 'hidden',
@@ -194,7 +194,11 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  androidPill: { backgroundColor: 'rgba(255,255,255,0.78)' },
+  navColumn: { flex: 1, alignItems: 'center' },
+  fabColumn: { width: 48, alignItems: 'center' },
   navItem: {
+    width: '100%',
     alignItems: 'center',
     gap: 3,
     paddingHorizontal: 6,
@@ -202,7 +206,7 @@ const styles = StyleSheet.create({
   },
   navLabel: {
     fontFamily: Typography.semiBold,
-    fontSize: 8.5,
+    fontSize: 9.5,
     letterSpacing: 0.3,
   },
   navLabelActive: {

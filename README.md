@@ -40,7 +40,7 @@
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [API Endpoints](#api-endpoints)
-- [Database Schema (15 Tables)](#database-schema-15-tables)
+- [Database Schema (16 Tables)](#database-schema-16-tables)
 - [Local Development Setup](#local-development-setup)
 - [Cloud Deployment Guide](#cloud-deployment-guide)
 
@@ -64,14 +64,15 @@ Students and young working adults living in shared flats juggle multiple daily f
 
 | Feature | Description |
 |---|---|
-| **AI Chat Ordering** | Natural-language queries (e.g., *"Spicy biryani under ₹200"*) parsed into structured intents and ranked by **Value Score** = `(rating × portion_proxy) / price`. |
-| **Voice-to-Order** | Record voice directly in the app; audio is transcribed via **Groq Whisper (`whisper-large-v3-turbo`)** (with Gemini audio fallback) and routed straight to Swiggy search. |
-| **Recipe → Instamart Cart** | Enter any Indian or global dish and serving count; AI extracts kitchen quantities, checks your household pantry, and adds only missing items to Instamart. |
-| **Smart Household Pantry** | Shared flat inventory with depletion tracking, low-stock alerts, Swiggy *"your go-to items"* import, and one-tap **Auto-Refill** cart creation. |
+| **AI Chat Ordering** | Handles natural-language cravings; when the user has not chosen, it asks whether to order or cook. Explicit order requests are ranked by **Value Score** = `(rating × portion_proxy) / price`. |
+| **Voice-to-Order** | Record voice directly in the app; audio is transcribed via **Groq Whisper (`whisper-large-v3-turbo`)** (with Gemini audio fallback) and follows the same order-or-cook choice flow. |
+| **Recipe → Instamart Cart** | Ask the Order Assistant about a dish to preview its ingredients and quick method first. Confirm to review pantry matches and missing groceries; items are added only after a separate cart confirmation. |
+| **Smart Household Pantry** | Shared inventory with stock and expiry tracking, AI meal suggestions grounded in available ingredients, recipe cross-checks, and one-tap **Auto-Refill**. |
+| **Shared Shopping List** | Assign groceries to household members, mark purchases, and avoid duplicate open items. Recipe ingredients can be added in one step. |
 | **Live Offer & Payment Optimizer** | Evaluates available Swiggy coupons against your preferred payment method (UPI, Credit Card, Debit Card, Wallet) to calculate exact rupee savings. |
-| **Roommate Bill Splitter + QR Invite** | Create or join a household via invite code / camera QR scan, and automatically split shared order totals proportionally after applying discounts. |
+| **Roommate Bill Splitter + QR Invite** | Choose solo or shared-household setup at sign-up, or create/join later from Profile. Invite members by code / camera QR scan and split shared order totals proportionally after discounts. |
 | **Health Mode & Home-Cook Nudges** | Tracks consecutive outside-food order streaks and generates encouraging cooking suggestions using items currently in your pantry. |
-| **Dineout Discovery** | Browse and filter dine-in restaurants by cuisine, rating, average cost, and active discounts. |
+| **Dineout Discovery** | Search by area/city and cuisine, then filter by budget per person, rating, and provider-supplied distance. |
 | **Proactive Push Alerts** | Scheduled background jobs check for 10%+ Instamart price drops, new offers at regular restaurants, and low-stock pantry items via Expo Push API. |
 
 ---
@@ -208,16 +209,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    A["User enters dish + servings\n(e.g. Butter Chicken, 2)"] --> B["POST /api/v1/recipe/parse"]
-    B --> C["AI parses Indian kitchen\ningredients & quantities"]
-    C --> D["Query household\npantry_items in Postgres"]
-    D --> E{"Already in\npantry?"}
-    E -- Yes --> F["Mark in_pantry = true\n(Skip purchase)"]
-    E -- No --> G["Search Swiggy Instamart\nfor matching product & price"]
-    F --> H["Cache recipe in Postgres\n& return cost breakdown"]
-    G --> H
-    H --> I["User taps Add Missing\nto Instamart Cart"]
-    I --> J["POST /api/v1/recipe/cart\n(clear + update Instamart cart)"]
+    A["User asks Order Assistant\nabout a dish"] --> B["POST /api/v1/ai/intent"]
+    B --> C["AI returns ingredient list\nand quick cooking method"]
+    C --> D["Show recipe preview\nand wait for user confirmation"]
+    D -->|User says OK| E["Open Recipe → Cart"]
+    E --> F["POST /api/v1/recipe/parse"]
+    F --> G["Check pantry and find\nmatching missing groceries"]
+    G --> H["Show pantry matches\nand cart preview"]
+    H -->|User taps Add| I["POST /api/v1/recipe/cart\n(clear + update Instamart cart)"]
 ```
 
 ### 3. Swiggy OAuth 2.0 PKCE & MCP Protocol
@@ -299,8 +298,8 @@ Savvy/
 │       ├── middleware/auth.js      # JWT authentication guard
 │       ├── models/
 │       │   ├── db.js               # PostgreSQL pool (Supabase DATABASE_URL + SSL)
-│       │   └── migrate.js          # Idempotent schema creation (15 tables)
-│       ├── routes/                 # auth, user, order, pantry, recipe, household, offer, alert, ai, swiggy
+│       │   └── migrate.js          # Idempotent schema creation (16 tables)
+│       ├── routes/                 # auth, user, order, pantry, recipe, household, dineout, offer, alert, ai, swiggy
 │       ├── services/
 │       │   ├── swiggy.js           # Swiggy MCP JSON-RPC 2.0 client + mock fallback
 │       │   └── notifications.js    # Expo Push notification sender
@@ -322,28 +321,29 @@ Savvy/
 
 ## API Endpoints
 
-Base prefix: `/api/v1` (plus `GET /health`)
+Base prefix: `/api/v1` (plus `GET /health` and `GET /health/ready`)
 
 | Group | Endpoints | Purpose |
 |---|---|---|
 | **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` | JWT registration, login, session refresh |
 | **User** | `GET /user/me`, `PATCH /user/me`, `PUT /user/me`, `PATCH /user/push-token` | Profile, Health Mode, dietary/payment prefs, push token |
 | **AI** | `POST /ai/intent`, `POST /ai/chat`, `POST /ai/nudge`, `POST /ai/transcribe` | Intent routing + Swiggy search, chat, health nudge, voice STT |
-| **Recipe** | `POST /recipe/parse`, `POST /recipe/cart` | Parse dish ingredients vs pantry; push missing items to Instamart |
-| **Pantry** | `GET /pantry`, `POST /pantry`, `PUT /pantry/:id`, `DELETE /pantry/:id`, `GET /pantry/low-stock`, `POST /pantry/sync-order`, `GET /pantry/goto-items`, `POST /pantry/auto-refill` | Household pantry CRUD, Swiggy go-to items, auto-refill |
+| **Recipe** | `POST /recipe/parse`, `POST /recipe/cart` | Parse dish ingredients vs non-expired pantry stock; push missing items to Instamart |
+| **Pantry** | `GET /pantry`, `POST /pantry`, `PUT /pantry/:id`, `DELETE /pantry/:id`, `POST /pantry/meal-suggestions`, `GET /pantry/low-stock`, `POST /pantry/sync-order`, `GET /pantry/goto-items`, `POST /pantry/auto-refill` | Pantry CRUD, expiry-aware AI meal ideas, Swiggy go-to items, auto-refill |
 | **Orders** | `POST /order`, `GET /order/history`, `GET /order/:id`, `POST /order/:id/split`, `PATCH /order/:id/status` | Order recording, history, proportional roommate bill splitting |
-| **Household** | `POST /household`, `POST /household/join`, `GET /household`, `GET /household/splits`, `GET /household/members` | Flat creation, invite code join, member & split lookup |
+| **Household** | `POST /household`, `POST /household/join`, `GET /household`, `GET /household/splits`, `GET /household/members`, `/household/shopping-list` CRUD | Flat creation, invites, bill splits, assigned shared groceries |
+| **Dineout** | `POST /dineout/search` | Search by location/cuisine and filter by budget, rating, and available distance data |
 | **Offers** | `POST /offer/best`, `GET /offer/available` | Best coupon calculator matched to user payment mode |
 | **Alerts** | `GET /alert/notifications` | User push/alert history |
 | **Swiggy** | `GET /swiggy/auth-url`, `POST /swiggy/callback`, `GET /swiggy/status`, `POST /swiggy/disconnect` | OAuth 2.0 PKCE connection to Swiggy MCP |
 
 ---
 
-## Database Schema (15 Tables)
+## Database Schema (16 Tables)
 
 Auto-created on startup via `src/models/migrate.js`:
-- **Core**: `users`, `households`, `household_members`
-- **Pantry & Recipes**: `pantry_items`, `recipes`, `price_history`
+- **Core**: `users`, `households`, `household_members`, `household_shopping_items`
+- **Pantry & Recipes**: `pantry_items` (including optional expiry date), `recipes`, `price_history`
 - **Orders & Splitting**: `orders`, `order_items`, `order_splits`
 - **Personalization & Alerts**: `user_frequent_items`, `user_regular_places`, `seen_offers`, `notifications_log`
 - **AI & OAuth**: `ai_sessions`, `oauth_pkce`
@@ -384,13 +384,13 @@ Use an Expo Go build compatible with SDK 58. On Android, install it from the [of
 1. Create a project on [Supabase](https://supabase.com).
 2. Open **Project Settings → Database → Connection string → URI** and choose **Session Pooler** (IPv4-compatible for Render/Railway).
 3. Copy the URI into `DATABASE_URL` and set `DB_SSL=true`.
-4. All 15 tables and indexes are auto-created on backend startup via `src/models/migrate.js`.
+4. All 16 tables and indexes are auto-created on backend startup via `src/models/migrate.js`.
 
 ### 2. Deploy Backend (Render / Railway)
 1. Push repository to GitHub (`.env` files are gitignored).
 2. Create a Web Service on **Render** (or **Railway**) pointing to `savvy-final-backend/` (using Node `npm start` or the included `Dockerfile`).
-3. Add environment variables (`DATABASE_URL`, `DB_SSL=true`, `JWT_SECRET`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, and `SWIGGY_CLIENT_ID`/`SWIGGY_CLIENT_SECRET` if issued).
-4. Confirm `https://<your-backend-domain>/health` returns `{"status":"ok",...}`.
+3. Add environment variables (`DATABASE_URL`, `DB_SSL=true`, `JWT_SECRET`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, production `CORS_ORIGINS` if serving browser clients, and `SWIGGY_CLIENT_ID`/`SWIGGY_CLIENT_SECRET` if issued).
+4. Confirm `https://<your-backend-domain>/health` returns `{"status":"ok",...}` and `/health/ready` returns `{"status":"ready","database":"connected"}`.
 
 ### 3. Connect & Package Frontend (EAS Build)
 1. Set `EXPO_PUBLIC_API_URL=https://<your-backend-domain>` in `savvy-final-frontend/.env`.

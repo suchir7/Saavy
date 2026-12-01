@@ -83,9 +83,23 @@ const getItemPrice = async (itemId,t) => { const r = await searchProducts(itemId
 const getBulkItemPrices = (ids=[],t) => Promise.all(ids.map(id=>getItemPrice(id,t).catch(()=>null))).then(r=>r.filter(Boolean));
 
 // ─── Dineout tools ────────────────────────────────────────────────────────────
-const searchDineout = ({query='',lat,lng}={},t) =>
-  callTool('dineout','search_restaurants',{query,latitude:lat,longitude:lng},t)
-    .then(r => normaliseRestaurants(r));
+const searchDineout = ({query='',location='',lat,lng,budget,minRating=0,maxDistanceKm}={},t) => {
+  const searchQuery = [query, location].filter(Boolean).join(' ').trim();
+  const isMock = !MCP_AVAILABLE || !t;
+  return callTool('dineout','search_restaurants',{
+    query: searchQuery,
+    latitude: lat,
+    longitude: lng,
+  },t).then(raw => normaliseRestaurants(raw, budget)
+    .filter(restaurant => restaurant.rating >= minRating)
+    .filter(restaurant => maxDistanceKm === undefined ||
+      (restaurant.distance_km !== null && restaurant.distance_km <= maxDistanceKm))
+    .filter(restaurant => !isMock || !query ||
+      query.toLowerCase().split(/\s+/).some(term =>
+        `${restaurant.name} ${restaurant.cuisine}`.toLowerCase().includes(term)))
+    .filter(restaurant => !isMock || !location || location.toLowerCase() === 'hyderabad' ||
+      restaurant.locality?.toLowerCase().includes(location.toLowerCase())));
+};
 
 // ─── Unified ──────────────────────────────────────────────────────────────────
 const getOffers = ({place_id,order_type='food'}={},t) =>
@@ -95,17 +109,24 @@ const getOffers = ({place_id,order_type='food'}={},t) =>
 function normaliseRestaurants(raw, budget) {
   const list = raw?.restaurants || raw?.data?.restaurants || [];
   if (!Array.isArray(list)) return [];
-  return list.map(r => ({
-    id: r.id||r.restaurant_id, name: r.name,
-    rating: parseFloat(r.avgRating||r.rating||0),
-    delivery_time_mins: r.sla?.deliveryTime||r.deliveryTime||30,
-    price: r.costForTwo ? Math.round(r.costForTwo/2) : (r.price||150),
-    is_veg: !!(r.veg||r.purely_veg),
-    cuisine: Array.isArray(r.cuisines) ? r.cuisines.join(', ') : (r.cuisine||''),
-    image: r.cloudinaryImageId||r.image||null,
-    place_id: r.id||r.restaurant_id, place_name: r.name,
-    discount: r.aggregatedDiscountInfoV3?.header||null,
-  })).filter(r => !budget || r.price <= budget);
+  return list.map(r => {
+    const rawDistance = r.distance_km ?? r.distanceKm;
+    return {
+      id: r.id||r.restaurant_id, name: r.name,
+      rating: parseFloat(r.avgRating||r.rating||0),
+      delivery_time_mins: r.sla?.deliveryTime||r.deliveryTime||30,
+      price: r.costForTwo ? Math.round(r.costForTwo/2) : (r.price||150),
+      distance_km: rawDistance !== undefined && rawDistance !== null && rawDistance !== '' && Number.isFinite(Number(rawDistance))
+        ? Number(rawDistance)
+        : null,
+      locality: r.locality || r.area || r.address?.locality || r.city || null,
+      is_veg: !!(r.veg||r.purely_veg),
+      cuisine: Array.isArray(r.cuisines) ? r.cuisines.join(', ') : (r.cuisine||''),
+      image: r.cloudinaryImageId||r.image||null,
+      place_id: r.id||r.restaurant_id, place_name: r.name,
+      discount: r.aggregatedDiscountInfoV3?.header||null,
+    };
+  }).filter(r => !budget || r.price <= budget);
 }
 
 function normaliseProducts(raw) {
@@ -142,11 +163,11 @@ function normaliseCoupons(raw) {
 function getMockResult(toolName) {
   switch(toolName) {
     case 'search_restaurants': return { restaurants:[
-      {id:'r1',name:'Behrouz Biryani',avgRating:4.5,sla:{deliveryTime:35},costForTwo:400,cuisines:['Biryani'],veg:false,aggregatedDiscountInfoV3:{header:'30% OFF'}},
-      {id:'r2',name:'Paradise',avgRating:4.7,sla:{deliveryTime:30},costForTwo:350,cuisines:['Biryani','South Indian'],veg:false},
-      {id:'r3',name:'Saravana Bhavan',avgRating:4.4,sla:{deliveryTime:25},costForTwo:250,cuisines:['South Indian'],veg:true,aggregatedDiscountInfoV3:{header:'20% OFF'}},
-      {id:'r4',name:"McDonald's",avgRating:4.2,sla:{deliveryTime:20},costForTwo:300,cuisines:['Burgers'],veg:false},
-      {id:'r5',name:"Haldiram's",avgRating:4.3,sla:{deliveryTime:22},costForTwo:200,cuisines:['Snacks'],veg:true},
+      {id:'r1',name:'Behrouz Biryani',avgRating:4.5,sla:{deliveryTime:35},costForTwo:400,cuisines:['Biryani'],veg:false,locality:'Banjara Hills',distanceKm:2.4,aggregatedDiscountInfoV3:{header:'30% OFF'}},
+      {id:'r2',name:'Paradise',avgRating:4.7,sla:{deliveryTime:30},costForTwo:350,cuisines:['Biryani','South Indian'],veg:false,locality:'Hitech City',distanceKm:4.1},
+      {id:'r3',name:'Saravana Bhavan',avgRating:4.4,sla:{deliveryTime:25},costForTwo:250,cuisines:['South Indian'],veg:true,locality:'Banjara Hills',distanceKm:3.2,aggregatedDiscountInfoV3:{header:'20% OFF'}},
+      {id:'r4',name:"McDonald's",avgRating:4.2,sla:{deliveryTime:20},costForTwo:300,cuisines:['Burgers'],veg:false,locality:'Gachibowli',distanceKm:6.5},
+      {id:'r5',name:"Haldiram's",avgRating:4.3,sla:{deliveryTime:22},costForTwo:200,cuisines:['Snacks'],veg:true,locality:'Madhapur',distanceKm:5.7},
     ]};
     case 'search_products': case 'your_go_to_items': return { products:[
       {id:'p1',name:'Aashirvaad Atta 5kg',price:285,mrp:310,unit:'5kg',inStock:true,category:'Grains'},

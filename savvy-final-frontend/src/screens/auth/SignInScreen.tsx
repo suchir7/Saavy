@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '../../utils/haptics';
 import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../types';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
@@ -14,20 +14,6 @@ import { useSavvyStore } from '../../store';
 
 type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'SignIn'> };
 
-const AppleIcon = () => (
-  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-    <Path d="M12.5 2.5C12.5 2.5 13.2 4 12.2 5.8C11.2 7.5 9.8 7 9.8 7C9.8 7 9 5.5 10 3.5C11 1.8 12.5 2.5 12.5 2.5z" fill="white"/>
-    <Path d="M6.5 7.5C6.5 7.5 4.2 8 3.8 11C3.3 14 5.3 15 6.2 14.6C6.7 14.4 7.5 14.1 8.5 14.6C9.5 15 11 15 12 14C13 13 12.5 11.5 12.5 11.5C12.5 11.5 10.5 11 10 9C9.5 7 11 5.8 11 5.8C11 5.8 9 5 7.5 5.8C6.8 6.2 6.5 7.5 6.5 7.5z" fill="white"/>
-  </Svg>
-);
-const GoogleIcon = () => (
-  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-    <Path d="M16.5 9.2c0-.56-.05-1.1-.14-1.62H9v3.07h4.17c-.18.97-.73 1.8-1.56 2.35v1.96h2.52c1.47-1.36 2.37-3.36 2.37-5.76z" fill="#4285F4"/>
-    <Path d="M9 17c2.16 0 3.97-.71 5.28-1.94l-2.52-1.96c-.71.48-1.63.76-2.76.76-2.12 0-3.91-1.43-4.55-3.36H1.85v2.02C3.1 15.52 5.84 17 9 17z" fill="#34A853"/>
-    <Path d="M4.45 10.5A5.3 5.3 0 0 1 4.16 9c0-.52.09-1.03.29-1.5V5.48H1.85A8.97 8.97 0 0 0 1 9c0 1.45.35 2.82.97 4.02L4.45 10.5z" fill="#FBBC05"/>
-    <Path d="M9 3.64c1.2 0 2.27.41 3.12 1.22l2.34-2.34A8.73 8.73 0 0 0 9 1C5.84 1 3.1 2.48 1.85 5L4.45 7c.64-1.93 2.43-3.36 4.55-3.36z" fill="#EA4335"/>
-  </Svg>
-);
 export default function SignInScreen({ navigation }: Props) {
   const [email,       setEmail]       = useState('');
   const [password,    setPassword]    = useState('');
@@ -57,7 +43,7 @@ export default function SignInScreen({ navigation }: Props) {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView
           contentContainerStyle={styles.scroll}
@@ -75,8 +61,10 @@ export default function SignInScreen({ navigation }: Props) {
           <Text style={styles.subheading}>Sign in to continue to Savvy</Text>
 
           {/* Social */}
-          <SocialButton label="Continue with Apple"  icon={<AppleIcon />}  onPress={() => Alert.alert('Not available yet', 'Apple sign-in is not configured. Please use email and password.')} dark />
-          <SocialButton label="Continue with Google" icon={<GoogleIcon />} onPress={() => Alert.alert('Not available yet', 'Google sign-in is not configured. Please use email and password.')} />
+          <View style={styles.socialRow}>
+            <SocialButton accessibilityLabel="Continue with Apple" provider="apple" onPress={() => Alert.alert('Not available yet', 'Apple sign-in is not configured. Please use email and password.')} />
+            <SocialButton accessibilityLabel="Continue with Google" provider="google" onPress={() => Alert.alert('Not available yet', 'Google sign-in is not configured. Please use email and password.')} />
+          </View>
 
           <OrDivider label="or sign in with email" />
 
@@ -149,6 +137,7 @@ const styles = StyleSheet.create({
   },
   heading:    { fontFamily: Typography.display,  fontSize: 26, color: Colors.ink, letterSpacing: -0.7, marginBottom: 5 },
   subheading: { fontFamily: Typography.regular, fontSize: 13, color: Colors.textSecondary, marginBottom: Spacing.xl },
+  socialRow: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 2 },
   showPass: { fontFamily: Typography.semiBold, fontSize: 11.5, color: Colors.orange },
   passWrap: { position: 'relative' },
   forgotWrap: { position: 'absolute', top: 0, right: 0 },

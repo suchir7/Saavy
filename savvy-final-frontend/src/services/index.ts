@@ -95,7 +95,7 @@ export async function calculateSplit(orderId: string) {
  */
 export async function createHousehold(name: string) {
   const { data } = await api.post('/household', { name });
-  return data as { household_id: string; invite_code: string };
+  return data as { id: string; name: string; invite_code: string };
 }
 
 export async function joinHousehold(inviteCode: string) {

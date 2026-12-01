@@ -1,7 +1,8 @@
 /**
  * Savvy Backend — Entry Point
  */
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const express  = require('express');
 const cors     = require('cors');
@@ -12,26 +13,44 @@ const logger   = require('./utils/logger');
 
 const app  = express();
 const PORT = parseInt(process.env.PORT || '3000');
+const allowedOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
+const authRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Try again later.' },
+});
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 app.use(helmet());
-app.use(cors({ origin: '*', credentials: true }));
+app.use(cors({
+  origin(origin, callback) {
+    const developmentWildcard = process.env.NODE_ENV !== 'production' && allowedOrigins.length === 0;
+    callback(null, !origin || allowedOrigins.includes(origin) || developmentWildcard);
+  },
+  credentials: false,
+}));
 app.use(morgan('dev', { stream: { write: msg => logger.http(msg.trim()) } }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 500, standardHeaders: true, legacyHeaders: false }));
 
-// ─── Health check ─────────────────────────────────────────────────────────────
-app.get('/health', (req, res) => res.json({ status: 'ok', service: 'savvy-backend', version: '1.0.0', time: new Date().toISOString() }));
+// ─── Health checks ────────────────────────────────────────────────────────────
+app.use('/health', require('./routes/health'));
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 const API = '/api/v1';
-app.use(`${API}/auth`,      require('./routes/auth'));
+app.use(`${API}/auth`,      authRateLimit, require('./routes/auth'));
 app.use(`${API}/user`,      require('./routes/user'));
 app.use(`${API}/order`,     require('./routes/order'));
 app.use(`${API}/pantry`,    require('./routes/pantry'));
 app.use(`${API}/recipe`,    require('./routes/recipe'));
 app.use(`${API}/household`, require('./routes/household'));
+app.use(`${API}/dineout`,   require('./routes/dineout'));
 app.use(`${API}/offer`,     require('./routes/offer'));
 app.use(`${API}/alert`,     require('./routes/alert'));
 app.use(`${API}/ai`,        require('./routes/ai'));

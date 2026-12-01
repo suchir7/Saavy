@@ -108,6 +108,8 @@ interface SavvyStore {
   messages: ChatMessage[];
   isChatLoading: boolean;
   currentSessionId: string | undefined;
+  pendingRecipe: AIService.RecipePreview | null;
+  pendingFoodChoice: { dish: string | null; mode: 'order' | 'cook' | null; context: string } | null;
 
   offers: Offer[];
   offersLoading: boolean;
@@ -128,7 +130,7 @@ interface SavvyStore {
   loadPantry: () => Promise<void>;
   removePantryItem: (id: string) => Promise<void>;
 
-  sendMessage: (content: string) => Promise<void>;
+  sendMessage: (content: string) => Promise<string | undefined>;
   clearChat: () => void;
 
   loadOffers: () => Promise<void>;
@@ -146,7 +148,7 @@ function buildWelcomeMessage(): ChatMessage {
   return {
     id: '0',
     role: 'assistant',
-    content: "Hey! I'm Savvy 👋 What are you craving? Tell me your mood, budget, or dish — I'll rank the best options for you.",
+    content: "Hey! I'm Savvy 👋 Tell me what you feel like eating. If you haven't decided, I'll ask whether you'd like to order it or cook at home.",
     timestamp: new Date().toISOString(),
   };
 }
@@ -160,10 +162,49 @@ function apiItemToFrontend(item: PantryService.PantryItemAPI): PantryItem {
     quantity: item.current_qty,
     unit: item.unit ?? 'units',
     daysLeft: PantryService.daysLeft(item),
+    expiresAt: item.expires_at,
     stockLevel: PantryService.toStockLevel(item),
     category: item.category ?? 'Other',
     lastUpdated: item.last_restocked_at,
   };
+}
+
+function formatRecipePreview(recipe: AIService.RecipePreview): string {
+  const ingredients = recipe.ingredients
+    .map(item => `• ${item.name} — ${item.qty} ${item.unit}`)
+    .join('\n');
+  const instructions = recipe.instructions
+    .slice(0, 6)
+    .map((step, index) => `${index + 1}. ${step}`)
+    .join('\n');
+  return `🍳 ${recipe.dish_name} · ${recipe.servings} servings\n\nIngredients\n${ingredients}\n\nQuick method\n${instructions}\n\nReply “OK” to review the missing groceries in Recipe → Cart. Nothing will be added until you confirm there.`;
+}
+
+function isRecipeConfirmation(message: string): boolean {
+  return /^(yes|yeah|yep|ok|okay|sure|go ahead|proceed|add it|add them|yes please|okay proceed|ok proceed)$/i
+    .test(message.trim().replace(/[.!?]+$/, '').replace(/\s+/g, ' '));
+}
+
+function isRecipeCancellation(message: string): boolean {
+  return /^(no|nope|cancel|not now|maybe later|skip)$/i
+    .test(message.trim().replace(/[.!?]+$/, '').replace(/\s+/g, ' '));
+}
+
+function getFoodModeChoice(message: string): 'order' | 'cook' | null {
+  const answer = message.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+  if (/^(order|order it|i(?:'ll| will| want to) order(?: it)?|let's order|lets order|buy it|delivery)\b/.test(answer)) {
+    return 'order';
+  }
+  if (/^(cook|cook it|i(?:'ll| will| want to) cook(?: it)?|i(?:'ll| will| want to) make it|i(?:'ll| will| want to) prepare it|let's cook|lets cook|at home)\b/.test(answer)) {
+    return 'cook';
+  }
+  return null;
+}
+
+function getFoodChoiceDetails(message: string): string {
+  return message.trim()
+    .replace(/^(?:(?:i'll|i will|i want to|let's|lets)\s+)?(?:order|buy|purchase|cook|make|prepare)(?:\s+(?:it|at home))?\s*/i, '')
+    .trim();
 }
 
 // ─── Store ────────────────────────────────────────────────────────────────────
@@ -179,6 +220,8 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
   messages: [buildWelcomeMessage()],
   isChatLoading: false,
   currentSessionId: undefined,
+  pendingRecipe: null,
+  pendingFoodChoice: null,
 
   offers: FALLBACK_OFFERS,
   offersLoading: false,
@@ -227,6 +270,8 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
       isAuthenticated: false,
       messages: [buildWelcomeMessage()],
       currentSessionId: undefined,
+      pendingRecipe: null,
+      pendingFoodChoice: null,
       pantryItems: FALLBACK_PANTRY,
       todaySavings: 87,
     });
@@ -266,7 +311,12 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
 
   removePantryItem: async (id) => {
     set(s => ({ pantryItems: s.pantryItems.filter(i => i.id !== id) }));
-    try { await PantryService.deletePantryItem(id); } catch { get().loadPantry(); }
+    try {
+      await PantryService.deletePantryItem(id);
+    } catch (error) {
+      await get().loadPantry();
+      throw error;
+    }
   },
 
   // ── AI Chat ───────────────────────────────────────────────────────────────
@@ -278,16 +328,112 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
       content,
       timestamp: new Date().toISOString(),
     };
-    set(s => ({ messages: [...s.messages, userMsg], isChatLoading: true }));
+    const pendingRecipe = get().pendingRecipe;
+    if (pendingRecipe && isRecipeConfirmation(content)) {
+      const assistantMsg: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: `Opening Recipe → Cart for ${pendingRecipe.dish_name}. Review the missing ingredients there before adding them.`,
+        timestamp: new Date().toISOString(),
+      };
+      set(s => ({
+        messages: [...s.messages, userMsg, assistantMsg],
+        pendingRecipe: null,
+        isChatLoading: false,
+      }));
+      return pendingRecipe.dish_name;
+    }
+    if (pendingRecipe && isRecipeCancellation(content)) {
+      const assistantMsg: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: 'No problem — I will not prepare a grocery cart. Tell me if you want to cook something else.',
+        timestamp: new Date().toISOString(),
+      };
+      set(s => ({
+        messages: [...s.messages, userMsg, assistantMsg],
+        pendingRecipe: null,
+        isChatLoading: false,
+      }));
+      return undefined;
+    }
+
+    let requestContent = content;
+    const requestedFoodMode = pendingRecipe ? getFoodModeChoice(content) : null;
+    if (pendingRecipe && requestedFoodMode === 'order') {
+      requestContent = `I want to order ${getFoodChoiceDetails(content) || pendingRecipe.dish_name}.`;
+    } else if (pendingRecipe) {
+      requestContent = [
+        'The user has already chosen cooking and is continuing a recipe conversation.',
+        `They rejected the previous suggestion (${pendingRecipe.dish_name}).`,
+        `Their new request is: ${content}`,
+        'Suggest a different specific dish that follows their earlier dietary and health preferences.',
+        'Return a recipe intent and do not ask whether they want to order or cook.',
+      ].join(' ');
+    }
+    const pendingFoodChoice = get().pendingFoodChoice;
+    if (pendingFoodChoice && isRecipeCancellation(content)) {
+      const assistantMsg: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: 'No problem. Tell me what you would like to eat whenever you are ready.',
+        timestamp: new Date().toISOString(),
+      };
+      set(s => ({
+        messages: [...s.messages, userMsg, assistantMsg],
+        pendingFoodChoice: null,
+        isChatLoading: false,
+      }));
+      return undefined;
+    }
+    if (pendingFoodChoice) {
+      const mode = pendingFoodChoice.mode || getFoodModeChoice(content);
+      if (!mode) {
+        const assistantMsg: ChatMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: `Would you like to order${pendingFoodChoice.dish ? ` ${pendingFoodChoice.dish}` : ' food'} or cook at home? Reply “Order” or “Cook”.`,
+          timestamp: new Date().toISOString(),
+        };
+        set(s => ({ messages: [...s.messages, userMsg, assistantMsg], isChatLoading: false }));
+        return undefined;
+      }
+
+      const details = pendingFoodChoice.mode ? content.trim() : getFoodChoiceDetails(content);
+      const dish = details || pendingFoodChoice.dish;
+      if (!dish) {
+        const assistantMsg: ChatMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: `Sure — what would you like to ${mode === 'order' ? 'order' : 'cook'}?`,
+          timestamp: new Date().toISOString(),
+        };
+        set(s => ({
+          messages: [...s.messages, userMsg, assistantMsg],
+          pendingFoodChoice: { dish: null, mode, context: pendingFoodChoice.context },
+          isChatLoading: false,
+        }));
+        return undefined;
+      }
+      requestContent = `I want to ${mode} ${dish}. Preserve any constraints from the original request: ${pendingFoodChoice.context}`;
+    }
+    set(s => ({
+      messages: [...s.messages, userMsg],
+      isChatLoading: true,
+      pendingRecipe: null,
+      pendingFoodChoice: null,
+    }));
 
     try {
       // Call real backend
-      const result: any = await AIService.detectIntent(content, get().currentSessionId, 'text');
+      const result: any = await AIService.detectIntent(requestContent, get().currentSessionId, 'text');
       set({ currentSessionId: result.session_id });
       const intent = result.intent;
 
       let replyText = '';
       let results: FoodResult[] | undefined;
+      let nextPendingRecipe: AIService.RecipePreview | null = null;
+      let nextPendingFoodChoice: { dish: string | null; mode: 'order' | 'cook' | null; context: string } | null = null;
 
       if (intent.intent === 'order_food' || intent.intent === 'dineout') {
         const parts: string[] = [];
@@ -321,7 +467,16 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
           : `🛒 Searching Instamart for "${intent.keywords?.join(', ') ?? content}". Adding the best matches to your cart...`;
 
       } else if (intent.intent === 'recipe_cart') {
-        replyText = `🍳 Parsing recipe for **${intent.dish || content}**... Open Recipe → Cart to review pantry items and push missing groceries to Instamart.`;
+        if (result.recipe?.ingredients?.length) {
+          nextPendingRecipe = result.recipe;
+          replyText = formatRecipePreview(result.recipe);
+        } else {
+          replyText = `I couldn't prepare a recipe preview for ${intent.dish || content}. Please try the dish name again.`;
+        }
+
+      } else if (intent.intent === 'choose_food_mode') {
+        nextPendingFoodChoice = { dish: intent.dish || null, mode: null, context: content };
+        replyText = `Would you like to ${intent.dish ? `order ${intent.dish}` : 'order food'} or cook at home? Reply “Order” or “Cook”.`;
 
       } else if (intent.intent === 'check_offers') {
         const topOffer = Array.isArray(result.coupons) && result.coupons[0]
@@ -345,23 +500,38 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
         results,
         timestamp: new Date().toISOString(),
       };
-      set(s => ({ messages: [...s.messages, assistantMsg], isChatLoading: false }));
+      set(s => ({
+        messages: [...s.messages, assistantMsg],
+        isChatLoading: false,
+        pendingRecipe: nextPendingRecipe,
+        pendingFoodChoice: nextPendingFoodChoice,
+      }));
 
-    } catch {
-      // Backend unreachable — use smart local fallback
-      const localReply = getLocalReply(content);
+    } catch (error) {
+      const backendError = isAxiosError(error) ? error.response?.data?.error : null;
       const assistantMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: localReply.text,
-        results: localReply.results,
+        content: typeof backendError === 'string'
+          ? backendError
+          : "I couldn't reach the assistant. Please check that the backend is running and try again.",
         timestamp: new Date().toISOString(),
       };
-      set(s => ({ messages: [...s.messages, assistantMsg], isChatLoading: false }));
+      set(s => ({
+        messages: [...s.messages, assistantMsg],
+        isChatLoading: false,
+        pendingRecipe: null,
+        pendingFoodChoice: null,
+      }));
     }
   },
 
-  clearChat: () => set({ messages: [buildWelcomeMessage()], currentSessionId: undefined }),
+  clearChat: () => set({
+    messages: [buildWelcomeMessage()],
+    currentSessionId: undefined,
+    pendingRecipe: null,
+    pendingFoodChoice: null,
+  }),
 
   // ── Offers ────────────────────────────────────────────────────────────────
 
@@ -415,33 +585,3 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
     }
   },
 }));
-
-// ─── Smart local fallback responses ──────────────────────────────────────────
-function getLocalReply(input: string): { text: string; results?: FoodResult[] } {
-  const q = input.toLowerCase();
-  const hasBudget = q.match(/₹?(\d+)/);
-  const budget = hasBudget ? parseInt(hasBudget[1]) : null;
-
-  const intent = {
-    intent: 'order_food',
-    budget_inr: budget,
-    cuisine: q.includes('biryani') ? 'biryani' : q.includes('pizza') ? 'pizza' : null,
-    dish: null,
-    keywords: [],
-    dietary: q.includes('veg') ? 'vegetarian' : null,
-    spice_level: q.includes('spic') ? 'spicy' : null,
-    urgency: null,
-    raw_query: input,
-  };
-
-  const results = getResultsForIntent(intent);
-  const parts: string[] = [];
-  if (budget) parts.push(`within ₹${budget}`);
-  if (intent.cuisine) parts.push(intent.cuisine);
-  if (intent.spice_level) parts.push('spicy');
-
-  return {
-    text: `Here are the best picks${parts.length ? ` for ${parts.join(', ')}` : ''}, ranked by value score:`,
-    results,
-  };
-}

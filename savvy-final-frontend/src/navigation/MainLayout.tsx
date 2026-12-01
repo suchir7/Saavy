@@ -26,32 +26,42 @@ const FULLSCREEN_TABS: Tab[] = ['AI', 'Split', 'Dineout', 'Recipe', 'Voice'];
 
 export default function MainLayout() {
   const [activeTab, setActiveTab] = useState<Tab>('Home');
-  const [prevTab, setPrevTab]     = useState<Tab>('Home');
+  const [recipeInitialDish, setRecipeInitialDish] = useState<string | undefined>();
+  const navigationHistory = useRef<Tab[]>([]);
   const fadeAnim = useRef(new Animated.Value(1)).current;
 
-  const switchTab = (tab: string) => {
+  const switchTab = (tab: string, recordHistory = true) => {
     const t = tab as Tab;
     if (t === activeTab) return;
-    setPrevTab(activeTab);
+    if (t !== 'Recipe') setRecipeInitialDish(undefined);
+    if (recordHistory) navigationHistory.current.push(activeTab);
     fadeAnim.stopAnimation();
     fadeAnim.setValue(0);
     setActiveTab(t);
     Animated.timing(fadeAnim, { toValue: 1, duration: 160, useNativeDriver: true }).start();
   };
 
-  const goBack = () => switchTab(prevTab === activeTab ? 'Home' : prevTab);
+  const openRecipeCart = (dish: string) => {
+    setRecipeInitialDish(dish);
+    switchTab('Recipe');
+  };
+
+  const goBack = () => {
+    const previousTab = navigationHistory.current.pop() || 'Home';
+    switchTab(previousTab, false);
+  };
 
   const renderScreen = () => {
     switch (activeTab) {
       case 'Home':    return <HomeScreen onNavigate={switchTab} />;
-      case 'AI':      return <AIOrderScreen onBack={goBack} onVoice={() => switchTab('Voice')} />;
-      case 'Pantry':  return <PantryScreen />;
+      case 'AI':      return <AIOrderScreen onBack={goBack} onVoice={() => switchTab('Voice')} onRecipeConfirmed={openRecipeCart} />;
+      case 'Pantry':  return <PantryScreen onRecipeSelected={openRecipeCart} onOpenHousehold={() => switchTab('Split')} />;
       case 'Offers':  return <OffersScreen />;
       case 'Profile': return <ProfileScreen />;
       case 'Split':   return <SplitBillsScreen onBack={goBack} />;
       case 'Dineout': return <DineoutScreen onBack={goBack} />;
-      case 'Recipe':  return <RecipeCartScreen onBack={goBack} />;
-      case 'Voice':   return <VoiceOrderScreen onBack={goBack} />;
+      case 'Recipe':  return <RecipeCartScreen key={recipeInitialDish || 'recipe'} initialDish={recipeInitialDish} onBack={goBack} />;
+      case 'Voice':   return <VoiceOrderScreen onBack={goBack} onRecipeConfirmed={openRecipeCart} />;
       default:        return <HomeScreen onNavigate={switchTab} />;
     }
   };

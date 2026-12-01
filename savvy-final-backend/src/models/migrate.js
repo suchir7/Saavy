@@ -51,6 +51,22 @@ const STATEMENTS = [
     CONSTRAINT uq_hh_user UNIQUE (household_id, user_id)
   )`,
 
+  `CREATE TABLE IF NOT EXISTS household_shopping_items (
+    id               VARCHAR(36)    PRIMARY KEY,
+    household_id     VARCHAR(36)    NOT NULL,
+    item_name        VARCHAR(120)   NOT NULL,
+    quantity         DECIMAL(10,2)  NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    unit             VARCHAR(20),
+    assigned_user_id VARCHAR(36),
+    added_by         VARCHAR(36)    NOT NULL,
+    status           VARCHAR(12)    NOT NULL DEFAULT 'needed' CHECK (status IN ('needed', 'purchased')),
+    created_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+    purchased_at     TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_shopping_household_status ON household_shopping_items (household_id, status, created_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_shopping_open_item_name ON household_shopping_items (household_id, (LOWER(item_name))) WHERE status = 'needed'`,
+
   `CREATE TABLE IF NOT EXISTS pantry_items (
     id                  VARCHAR(36)    PRIMARY KEY,
     household_id        VARCHAR(36)    NOT NULL,
@@ -68,7 +84,9 @@ const STATEMENTS = [
     created_at          TIMESTAMPTZ    DEFAULT NOW(),
     updated_at          TIMESTAMPTZ    DEFAULT NOW()
   )`,
+  `ALTER TABLE pantry_items ADD COLUMN IF NOT EXISTS expires_at DATE`,
   `CREATE INDEX IF NOT EXISTS idx_pantry_household ON pantry_items (household_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_pantry_expiry ON pantry_items (household_id, expires_at) WHERE expires_at IS NOT NULL`,
 
   `CREATE TABLE IF NOT EXISTS orders (
     id               VARCHAR(36)    PRIMARY KEY,

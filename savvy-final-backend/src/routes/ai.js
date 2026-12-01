@@ -56,6 +56,7 @@ router.post('/intent', async (req, res) => {
     // ── Act on intent: call real Swiggy MCP ──────────────────────────────────
     const userToken = await getSwiggyToken(userId);
     let swiggyResults = null;
+    let recipe = null;
     let coupons = [];
 
     if (intent.intent === 'order_food') {
@@ -76,14 +77,7 @@ router.post('/intent', async (req, res) => {
 
     } else if (intent.intent === 'recipe_cart') {
       const dish = intent.dish || intent.cuisine || intent.keywords?.join(' ') || message;
-      const recipe = await parseRecipe(dish, 2);
-      const ingredients = recipe.ingredients || [];
-      swiggyResults = await Promise.all(
-        ingredients.slice(0, 5).map(async (ing) => {
-          const matches = await swiggy.searchProducts(ing.name, userToken).catch(() => []);
-          return matches[0] || { id: ing.name, name: `${ing.name} (${ing.qty} ${ing.unit})`, price: 0, unit: ing.unit };
-        })
-      );
+      recipe = await parseRecipe(dish, 2);
 
     } else if (intent.intent === 'check_offers') {
       coupons = await swiggy.fetchFoodCoupons({}, userToken);
@@ -113,12 +107,16 @@ router.post('/intent', async (req, res) => {
       session_id: sessionId,
       intent,
       results: swiggyResults,
+      recipe: recipe || undefined,
       coupons: coupons.length ? coupons : undefined,
       source: userToken ? 'swiggy' : 'mock',
     });
   } catch (err) {
     logger.error('Intent route error:', err.message);
-    res.status(500).json({ error: 'Failed to process your request' });
+    const status = err.code === 'AI_PROVIDER_UNAVAILABLE' ? 503 : 500;
+    res.status(status).json({
+      error: status === 503 ? err.message : 'Failed to process your request',
+    });
   }
 });
 

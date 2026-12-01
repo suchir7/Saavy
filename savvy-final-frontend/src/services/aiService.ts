@@ -18,6 +18,15 @@ export interface IntentResult {
     urgency: string | null;
     raw_query: string;
   };
+  recipe?: RecipePreview;
+}
+
+export interface RecipePreview {
+  dish_name: string;
+  servings: number;
+  ai_provider?: string;
+  ingredients: { name: string; qty: number | string; unit: string }[];
+  instructions: string[];
 }
 
 export interface FoodItem {

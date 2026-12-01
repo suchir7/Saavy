@@ -21,6 +21,7 @@ export interface PantryItem {
   quantity: number;
   unit: string;
   daysLeft: number;
+  expiresAt?: string | null;
   stockLevel: StockLevel;
   category: string;
   lastUpdated: string;

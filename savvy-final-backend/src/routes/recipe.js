@@ -25,10 +25,15 @@ async function getSwiggyToken(userId) {
 router.post('/parse', async (req, res) => {
   try {
     const { dish_name, servings = 2 } = req.body;
-    if (!dish_name) return res.status(400).json({ error: 'dish_name is required' });
+    if (typeof dish_name !== 'string' || !dish_name.trim()) {
+      return res.status(400).json({ error: 'dish_name is required' });
+    }
+    const servingCount = Number(servings);
+    if (!Number.isInteger(servingCount) || servingCount < 1 || servingCount > 20) {
+      return res.status(400).json({ error: 'servings must be a whole number between 1 and 20' });
+    }
 
-    // Parse recipe with Claude AI
-    const recipeData = await parseRecipe(dish_name, parseInt(servings));
+    const recipeData = await parseRecipe(dish_name.trim(), servingCount);
     const ingredients = recipeData.ingredients || [];
 
     // Check pantry for each ingredient
@@ -37,7 +42,12 @@ router.post('/parse', async (req, res) => {
     );
     const householdId = householdRows[0]?.household_id;
     const pantry = householdId
-      ? await query(`SELECT name, current_qty FROM pantry_items WHERE household_id = ?`, [householdId])
+      ? await query(
+        `SELECT name, current_qty FROM pantry_items
+         WHERE household_id = ? AND current_qty > 0
+           AND (expires_at IS NULL OR expires_at >= CURRENT_DATE)`,
+        [householdId]
+      )
       : [];
     const pantryNames = new Set(pantry.map(p => p.name.toLowerCase().trim()));
 
@@ -62,16 +72,19 @@ router.post('/parse', async (req, res) => {
     const totalCost  = toBuy.reduce((sum, i) => sum + (i.product?.price || 0), 0);
 
     // Cache recipe for reuse
-    const slug = dish_name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    const slug = recipeData.dish_name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
     await query(
       `INSERT INTO recipes (id, dish_name, dish_slug, ingredients, servings) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (dish_slug) DO UPDATE SET ingredients = EXCLUDED.ingredients, servings = EXCLUDED.servings`,
-      [uuidv4(), dish_name, slug, JSON.stringify(enriched), parseInt(servings, 10) || 2]
+      [uuidv4(), recipeData.dish_name, slug, JSON.stringify(enriched), servingCount]
     );
 
     res.json({
-      dish_name,
-      servings,
+      dish_name: recipeData.dish_name,
+      servings: recipeData.servings,
+      cuisine: recipeData.cuisine,
+      instructions: recipeData.instructions,
+      ai_provider: recipeData.ai_provider,
       ingredients: enriched,
       items_to_buy: toBuy.length,
       items_in_pantry: inPantry.length,
@@ -80,7 +93,10 @@ router.post('/parse', async (req, res) => {
     });
   } catch (err) {
     logger.error('Recipe parse error:', err.message);
-    res.status(500).json({ error: 'Failed to parse recipe' });
+    const status = err.code === 'AI_PROVIDER_UNAVAILABLE' ? 503 : 500;
+    res.status(status).json({
+      error: status === 503 ? err.message : 'Failed to parse recipe',
+    });
   }
 });
 

@@ -5,33 +5,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import Svg, { Path, Circle } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../types';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import {
   OrangeButton, SocialButton, GlassInput, CheckBox, OrDivider,
 } from '../../components/ui';
+import { createHousehold, joinHousehold } from '../../services';
 import { useSavvyStore } from '../../store';
 
 type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'SignUp'> };
-
-// ── Apple icon ────────────────────────────────────────────────────
-const AppleIcon = () => (
-  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-    <Path d="M12.5 2.5C12.5 2.5 13.2 4 12.2 5.8C11.2 7.5 9.8 7 9.8 7C9.8 7 9 5.5 10 3.5C11 1.8 12.5 2.5 12.5 2.5z" fill="white"/>
-    <Path d="M6.5 7.5C6.5 7.5 4.2 8 3.8 11C3.3 14 5.3 15 6.2 14.6C6.7 14.4 7.5 14.1 8.5 14.6C9.5 15 11 15 12 14C13 13 12.5 11.5 12.5 11.5C12.5 11.5 10.5 11 10 9C9.5 7 11 5.8 11 5.8C11 5.8 9 5 7.5 5.8C6.8 6.2 6.5 7.5 6.5 7.5z" fill="white"/>
-  </Svg>
-);
-
-// ── Google icon ───────────────────────────────────────────────────
-const GoogleIcon = () => (
-  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-    <Path d="M16.5 9.2c0-.56-.05-1.1-.14-1.62H9v3.07h4.17c-.18.97-.73 1.8-1.56 2.35v1.96h2.52c1.47-1.36 2.37-3.36 2.37-5.76z" fill="#4285F4"/>
-    <Path d="M9 17c2.16 0 3.97-.71 5.28-1.94l-2.52-1.96c-.71.48-1.63.76-2.76.76-2.12 0-3.91-1.43-4.55-3.36H1.85v2.02C3.1 15.52 5.84 17 9 17z" fill="#34A853"/>
-    <Path d="M4.45 10.5A5.3 5.3 0 0 1 4.16 9c0-.52.09-1.03.29-1.5V5.48H1.85A8.97 8.97 0 0 0 1 9c0 1.45.35 2.82.97 4.02L4.45 10.5z" fill="#FBBC05"/>
-    <Path d="M9 3.64c1.2 0 2.27.41 3.12 1.22l2.34-2.34A8.73 8.73 0 0 0 9 1C5.84 1 3.1 2.48 1.85 5L4.45 7c.64-1.93 2.43-3.36 4.55-3.36z" fill="#EA4335"/>
-  </Svg>
-);
 
 export default function SignUpScreen({ navigation }: Props) {
   const [name,     setName]     = useState('');
@@ -39,6 +22,10 @@ export default function SignUpScreen({ navigation }: Props) {
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [privacy,  setPrivacy]  = useState(false);
+  const [accountMode, setAccountMode] = useState<'single' | 'shared'>('single');
+  const [sharedAction, setSharedAction] = useState<'create' | 'join'>('create');
+  const [householdName, setHouseholdName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const { signUp, isLoading } = useSavvyStore();
 
   // Shake animation for validation
@@ -67,15 +54,42 @@ export default function SignUpScreen({ navigation }: Props) {
       Alert.alert('Weak password', 'Password must be at least 6 characters.');
       return;
     }
+    if (accountMode === 'shared' && sharedAction === 'create' && !householdName.trim()) {
+      Alert.alert('Household name required', 'Enter a name for your shared household.');
+      return;
+    }
+    if (accountMode === 'shared' && sharedAction === 'join' && !/^[A-Z0-9]{6}$/i.test(inviteCode.trim())) {
+      Alert.alert('Invite code required', 'Enter the 6-character invite code for your household.');
+      return;
+    }
     try {
       await signUp(name.trim(), email.trim().toLowerCase(), password);
     } catch (err: any) {
       Alert.alert('Sign up failed', err.message || 'Please try again.');
+      return;
+    }
+
+    if (accountMode === 'shared') {
+      try {
+        if (sharedAction === 'create') {
+          const household = await createHousehold(householdName.trim());
+          Alert.alert('Household created', `Share this invite code with your household: ${household.invite_code}`);
+        } else {
+          const household = await joinHousehold(inviteCode.trim().toUpperCase());
+          Alert.alert('Household joined', household.name ? `You joined ${household.name}.` : 'You joined the household.');
+        }
+      } catch (err: any) {
+        const detail = err.response?.data?.error;
+        Alert.alert(
+          'Account created',
+          `Your account is ready, but household setup did not finish. You can create or join one later from Profile.${detail ? ` ${detail}` : ''}`
+        );
+      }
     }
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -97,17 +111,18 @@ export default function SignUpScreen({ navigation }: Props) {
           <Text style={styles.subheading}>Join Savvy and start saving smarter</Text>
 
           {/* Social */}
-          <SocialButton
-            label="Continue with Apple"
-            icon={<AppleIcon />}
-            onPress={() => Alert.alert('Not available yet', 'Apple sign-up is not configured. Please use email and password.')}
-            dark
-          />
-          <SocialButton
-            label="Continue with Google"
-            icon={<GoogleIcon />}
-            onPress={() => Alert.alert('Not available yet', 'Google sign-up is not configured. Please use email and password.')}
-          />
+          <View style={styles.socialRow}>
+            <SocialButton
+              accessibilityLabel="Continue with Apple"
+              provider="apple"
+              onPress={() => Alert.alert('Not available yet', 'Apple sign-up is not configured. Please use email and password.')}
+            />
+            <SocialButton
+              accessibilityLabel="Continue with Google"
+              provider="google"
+              onPress={() => Alert.alert('Not available yet', 'Google sign-up is not configured. Please use email and password.')}
+            />
+          </View>
 
           <OrDivider label="or sign up with email" />
 
@@ -140,6 +155,59 @@ export default function SignUpScreen({ navigation }: Props) {
                 </TouchableOpacity>
               }
             />
+            <Text style={styles.householdLabel}>How will you use Savvy?</Text>
+            <View style={styles.modeRow}>
+              <TouchableOpacity
+                style={[styles.modeCard, accountMode === 'single' && styles.modeCardActive]}
+                onPress={() => setAccountMode('single')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.modeTitle, accountMode === 'single' && styles.modeTitleActive]}>Just me</Text>
+                <Text style={[styles.modeDetail, accountMode === 'single' && styles.modeDetailActive]}>Join or create a household later</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modeCard, accountMode === 'shared' && styles.modeCardActive]}
+                onPress={() => setAccountMode('shared')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.modeTitle, accountMode === 'shared' && styles.modeTitleActive]}>Shared household</Text>
+                <Text style={[styles.modeDetail, accountMode === 'shared' && styles.modeDetailActive]}>Share pantry and split orders</Text>
+              </TouchableOpacity>
+            </View>
+            {accountMode === 'shared' && (
+              <>
+                <View style={styles.actionRow}>
+                  {(['create', 'join'] as const).map(action => (
+                    <TouchableOpacity
+                      key={action}
+                      style={[styles.actionOption, sharedAction === action && styles.actionOptionActive]}
+                      onPress={() => setSharedAction(action)}
+                    >
+                      <Text style={[styles.actionOptionText, sharedAction === action && styles.actionOptionTextActive]}>
+                        {action === 'create' ? 'Create household' : 'Join with code'}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {sharedAction === 'create' ? (
+                  <GlassInput
+                    label="Household name"
+                    placeholder="e.g. Flat 4B"
+                    value={householdName}
+                    onChangeText={setHouseholdName}
+                    autoCapitalize="words"
+                  />
+                ) : (
+                  <GlassInput
+                    label="6-character invite code"
+                    placeholder="ABC123"
+                    value={inviteCode}
+                    onChangeText={value => setInviteCode(value.toUpperCase())}
+                    autoCapitalize="characters"
+                  />
+                )}
+              </>
+            )}
           </Animated.View>
 
           {/* Privacy policy */}
@@ -180,7 +248,7 @@ export default function SignUpScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   safe:     { flex: 1, backgroundColor: Colors.offWhite },
-  scroll:   { paddingHorizontal: Spacing.xl, paddingTop: Spacing.lg, paddingBottom: Spacing['4xl'] },
+  scroll:   { paddingHorizontal: Spacing.xl, paddingTop: Spacing.lg, paddingBottom: Spacing['2xl'] },
   backBtn:  {
     width: 34, height: 34, borderRadius: Radius.sm,
     backgroundColor: 'rgba(255,255,255,0.7)',
@@ -190,7 +258,30 @@ const styles = StyleSheet.create({
   },
   heading:    { fontFamily: Typography.display,  fontSize: 26, color: Colors.ink, letterSpacing: -0.7, marginBottom: 5 },
   subheading: { fontFamily: Typography.regular, fontSize: 13, color: Colors.textSecondary, marginBottom: Spacing.xl },
+  socialRow: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 2 },
   showPass:   { fontFamily: Typography.semiBold, fontSize: 11.5, color: Colors.orange },
+  householdLabel: { fontFamily: Typography.bold, fontSize: 12, color: Colors.ink, marginTop: 5, marginBottom: 8 },
+  modeRow: { flexDirection: 'row', gap: 9, marginBottom: 10 },
+  modeCard: {
+    flex: 1, minHeight: 76, justifyContent: 'center',
+    paddingHorizontal: 11, paddingVertical: 10,
+    borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: 'rgba(255,255,255,0.72)',
+  },
+  modeCardActive: { backgroundColor: Colors.ink, borderColor: Colors.ink },
+  modeTitle: { fontFamily: Typography.bold, fontSize: 12.5, color: Colors.ink, marginBottom: 4 },
+  modeTitleActive: { color: '#fff' },
+  modeDetail: { fontFamily: Typography.regular, fontSize: 10.5, color: Colors.textSecondary, lineHeight: 14 },
+  modeDetailActive: { color: 'rgba(255,255,255,0.72)' },
+  actionRow: { flexDirection: 'row', gap: 8, marginBottom: 11 },
+  actionOption: {
+    flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center',
+    borderRadius: Radius.sm, borderWidth: 1, borderColor: Colors.border,
+    backgroundColor: '#fff', paddingHorizontal: 8,
+  },
+  actionOptionActive: { backgroundColor: Colors.orangeFade, borderColor: Colors.orange },
+  actionOptionText: { fontFamily: Typography.semiBold, fontSize: 11, color: Colors.textSecondary },
+  actionOptionTextActive: { color: Colors.orangeDark },
   privacyTxt: { fontFamily: Typography.regular, fontSize: 11.5, color: Colors.textSecondary, lineHeight: 17, flex: 1 },
   link:       { color: Colors.orange, fontFamily: Typography.semiBold },
   cta:        { marginTop: Spacing.sm },

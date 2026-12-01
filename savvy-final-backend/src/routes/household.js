@@ -27,6 +27,13 @@ async function getUserHousehold(userId) {
   return rows[0]?.household_id || null;
 }
 
+function validateShoppingItem(item) {
+  return item && typeof item.name === 'string' && item.name.trim().length > 0 &&
+    item.name.trim().length <= 120 &&
+    (item.quantity === undefined || (Number.isFinite(item.quantity) && item.quantity > 0 && item.quantity <= 999)) &&
+    (item.unit === undefined || item.unit === null || (typeof item.unit === 'string' && item.unit.trim().length <= 20));
+}
+
 // ─── POST / — create household ────────────────────────────────────────────────
 router.post('/', async (req, res) => {
   try {
@@ -54,6 +61,167 @@ router.post('/', async (req, res) => {
   } catch (err) {
     logger.error('Household create error:', err.message);
     res.status(500).json({ error: 'Failed to create household' });
+  }
+});
+
+// ─── GET /shopping-list ────────────────────────────────────────────────────────
+router.get('/shopping-list', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'No household found' });
+    const items = await query(
+      `SELECT item.id, item.item_name, item.quantity, item.unit, item.assigned_user_id,
+              assignee.name AS assigned_to_name, item.added_by, author.name AS added_by_name,
+              item.status, item.created_at, item.purchased_at
+       FROM household_shopping_items item
+       LEFT JOIN users assignee ON assignee.id = item.assigned_user_id
+       JOIN users author ON author.id = item.added_by
+       WHERE item.household_id = ?
+         AND EXISTS (SELECT 1 FROM household_members hm WHERE hm.household_id = item.household_id AND hm.user_id = ?)
+       ORDER BY CASE WHEN item.status = 'needed' THEN 0 ELSE 1 END, item.created_at DESC`,
+      [householdId, req.user.id]
+    );
+    res.json({ items });
+  } catch (err) {
+    logger.error('Shopping list GET error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch household shopping list' });
+  }
+});
+
+// ─── POST /shopping-list ─────────────────────────────────────────────────────
+router.post('/shopping-list', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'No household found' });
+    const { name, quantity = 1, unit = null, assigned_user_id = null } = req.body;
+    if (!validateShoppingItem({ name, quantity, unit }) ||
+        (assigned_user_id !== null && typeof assigned_user_id !== 'string')) {
+      return res.status(400).json({ error: 'Provide a valid item name, quantity, unit, and assignee' });
+    }
+    if (assigned_user_id) {
+      const members = await query(
+        `SELECT id FROM household_members WHERE household_id = ? AND user_id = ?`,
+        [householdId, assigned_user_id]
+      );
+      if (members.length === 0) return res.status(400).json({ error: 'Assignee must belong to this household' });
+    }
+
+    const id = uuidv4();
+    const inserted = await query(
+      `INSERT INTO household_shopping_items
+         (id, household_id, item_name, quantity, unit, assigned_user_id, added_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (household_id, (LOWER(item_name))) WHERE status = 'needed' DO NOTHING
+       RETURNING id`,
+      [id, householdId, name.trim(), quantity, unit?.trim() || null, assigned_user_id, req.user.id]
+    );
+    if (inserted.length === 0) {
+      return res.status(409).json({ error: 'That item is already on the household shopping list' });
+    }
+    res.status(201).json({ id });
+  } catch (err) {
+    logger.error('Shopping list POST error:', err.message);
+    res.status(500).json({ error: 'Failed to add item to household shopping list' });
+  }
+});
+
+// ─── POST /shopping-list/bulk ────────────────────────────────────────────────
+router.post('/shopping-list/bulk', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'No household found' });
+    const { items } = req.body;
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50 || items.some(item => !validateShoppingItem(item))) {
+      return res.status(400).json({ error: 'items must contain 1-50 valid names, positive quantities, and units' });
+    }
+
+    const result = await transaction(async tx => {
+      let added = 0;
+      for (const item of items) {
+        const inserted = await tx.execute(
+          `INSERT INTO household_shopping_items
+             (id, household_id, item_name, quantity, unit, added_by)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (household_id, (LOWER(item_name))) WHERE status = 'needed' DO NOTHING
+           RETURNING id`,
+          [uuidv4(), householdId, item.name.trim(), item.quantity || 1, item.unit?.trim() || null, req.user.id]
+        );
+        if (inserted.rows.length > 0) added += 1;
+      }
+      return { added, skipped: items.length - added };
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    logger.error('Shopping list bulk POST error:', err.message);
+    res.status(500).json({ error: 'Failed to add recipe ingredients to household shopping list' });
+  }
+});
+
+// ─── PATCH /shopping-list/:id ────────────────────────────────────────────────
+router.patch('/shopping-list/:id', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'No household found' });
+    const { status, assigned_user_id } = req.body;
+    const fields = [];
+    const values = [];
+    if (status !== undefined) {
+      if (!['needed', 'purchased'].includes(status)) return res.status(400).json({ error: 'status must be needed or purchased' });
+      fields.push('status = ?', "purchased_at = CASE WHEN ? = 'purchased' THEN COALESCE(purchased_at, NOW()) ELSE NULL END");
+      values.push(status, status);
+    }
+    if (assigned_user_id !== undefined) {
+      if (assigned_user_id !== null && typeof assigned_user_id !== 'string') {
+        return res.status(400).json({ error: 'assigned_user_id must be a household member or null' });
+      }
+      if (assigned_user_id) {
+        const members = await query(
+          `SELECT id FROM household_members WHERE household_id = ? AND user_id = ?`,
+          [householdId, assigned_user_id]
+        );
+        if (members.length === 0) return res.status(400).json({ error: 'Assignee must belong to this household' });
+      }
+      fields.push('assigned_user_id = ?');
+      values.push(assigned_user_id);
+    }
+    if (fields.length === 0) return res.status(400).json({ error: 'Provide a status or assigned_user_id to update' });
+
+    values.push(req.params.id, householdId, req.user.id);
+    const updated = await query(
+      `UPDATE household_shopping_items item SET ${fields.join(', ')}, updated_at = NOW()
+       WHERE item.id = ? AND item.household_id = ?
+         AND EXISTS (SELECT 1 FROM household_members hm WHERE hm.household_id = item.household_id AND hm.user_id = ?)
+       RETURNING item.id`,
+      values
+    );
+    if (updated.length === 0) return res.status(404).json({ error: 'Shopping list item not found' });
+    res.json({ message: 'Shopping list item updated' });
+  } catch (err) {
+    logger.error('Shopping list PATCH error:', err.message);
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'That item is already on the needed shopping list' });
+    }
+    res.status(500).json({ error: 'Failed to update shopping list item' });
+  }
+});
+
+// ─── DELETE /shopping-list/:id ────────────────────────────────────────────────
+router.delete('/shopping-list/:id', async (req, res) => {
+  try {
+    const householdId = await getUserHousehold(req.user.id);
+    if (!householdId) return res.status(404).json({ error: 'No household found' });
+    const deleted = await query(
+      `DELETE FROM household_shopping_items item
+       WHERE item.id = ? AND item.household_id = ?
+         AND EXISTS (SELECT 1 FROM household_members hm WHERE hm.household_id = item.household_id AND hm.user_id = ?)
+       RETURNING item.id`,
+      [req.params.id, householdId, req.user.id]
+    );
+    if (deleted.length === 0) return res.status(404).json({ error: 'Shopping list item not found' });
+    res.json({ message: 'Shopping list item removed' });
+  } catch (err) {
+    logger.error('Shopping list DELETE error:', err.message);
+    res.status(500).json({ error: 'Failed to remove shopping list item' });
   }
 });
 
