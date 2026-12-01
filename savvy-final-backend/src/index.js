@@ -13,7 +13,7 @@ const logger   = require('./utils/logger');
 
 const app  = express();
 const PORT = parseInt(process.env.PORT || '3000');
-const allowedOrigins = (process.env.CORS_ORIGINS || '')
+const allowedOrigins = (process.env.CORS_ORIGINS || process.env.ALLOWED_ORIGINS || '')
   .split(',')
   .map(origin => origin.trim())
   .filter(Boolean);
