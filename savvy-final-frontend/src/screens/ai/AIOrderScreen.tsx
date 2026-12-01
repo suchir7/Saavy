@@ -185,7 +185,7 @@ export default function AIOrderScreen({ onBack, onVoice }: Props) {
   return (
     <View style={styles.root}>
       {/* ── Header ── */}
-      <LinearGradient colors={['#0C0C0E', '#1a1a1f']} style={styles.header}>
+      <LinearGradient colors={Colors.gradientDark} style={styles.header}>
         <SafeAreaView edges={['top']} style={styles.headerInner}>
           <TouchableOpacity style={styles.backBtn} onPress={onBack}>
             <Svg width={13} height={13} viewBox="0 0 13 13" fill="none">

@@ -82,7 +82,7 @@ export default function SplashScreen({ navigation }: Props) {
       <StatusBar barStyle="light-content" />
 
       {/* Background gradient */}
-      <LinearGradient colors={['#0C0C0E', '#1a1a1f']} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={Colors.gradientDark} style={StyleSheet.absoluteFill} />
 
       {/* Orbs */}
       <Animated.View style={[styles.orb1, { transform: [{ scale: orbPulse1 }] }]} />
