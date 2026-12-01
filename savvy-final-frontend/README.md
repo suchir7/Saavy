@@ -1,5 +1,7 @@
 # Savvy Frontend
 
+This app uses **Expo SDK 58**. Use an Expo Go version compatible with SDK 58; on Android, the [official Expo SDK 58 download page](https://expo.dev/go?sdkVersion=58&platform=android&device=true) provides the matching app if the Play Store version is incompatible.
+
 ## Install
 ```bash
 npm install
@@ -38,7 +40,7 @@ Requires Mac + Xcode installed. Press `i` in the terminal.
 ---
 
 ## Open on physical phone (scan QR)
-1. Install **Expo Go** from App Store / Play Store
+1. Install **Expo Go for SDK 58** (use the matching Android build linked above if needed)
 2. Make sure phone is on the **same WiFi** as your computer
 3. In `.env`, set your computer's local IP:
    ```

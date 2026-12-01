@@ -9,7 +9,7 @@ import {
   ActivityIndicator, ScrollView, Animated, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Audio } from 'expo-av';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { Colors, Typography, Radius } from '../../constants/theme';
@@ -27,7 +27,7 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
   const [phase, setPhase]         = useState<Phase>('idle');
   const [transcript, setTranscript] = useState('');
   const [aiResult, setAIResult]   = useState<AIResult | null>(null);
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
 
@@ -49,14 +49,12 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
 
   const startRecording = async () => {
     try {
-      const { granted } = await Audio.requestPermissionsAsync();
+      const { granted } = await AudioModule.requestRecordingPermissionsAsync();
       if (!granted) { Alert.alert('Permission needed', 'Microphone access is required for voice ordering.'); return; }
 
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      const { recording: rec } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-      setRecording(rec);
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       setPhase('recording');
       setTranscript('');
       setAIResult(null);
@@ -67,13 +65,12 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
   };
 
   const stopRecording = async () => {
-    if (!recording) return;
+    if (phase !== 'recording') return;
     setPhase('processing');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
-      setRecording(null);
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
       if (!uri) throw new Error('The recording could not be saved. Please try again.');
       const recognizedText = await transcribeAudio(uri);
       setTranscript(recognizedText);
@@ -87,7 +84,6 @@ export default function VoiceOrderScreen({ onBack }: { onBack?: () => void }) {
       setPhase('result');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
-      setRecording(null);
       setPhase('idle');
       Alert.alert(
         'Voice request failed',

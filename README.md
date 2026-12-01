@@ -9,8 +9,8 @@
 </p>
 <p align="center"><strong>Built for the Swiggy Food For Thought Challenge</strong></p>
 <p align="center">
-  <img src="https://img.shields.io/badge/Expo-SDK%2054-4630EB?logo=expo" alt="Expo SDK 54" />
-  <img src="https://img.shields.io/badge/React%20Native-0.81-20232A?logo=react" alt="React Native 0.81" />
+  <img src="https://img.shields.io/badge/Expo-SDK%2058-4630EB?logo=expo" alt="Expo SDK 58" />
+  <img src="https://img.shields.io/badge/React%20Native-0.88-20232A?logo=react" alt="React Native 0.88" />
   <img src="https://img.shields.io/badge/Backend-Express-222222?logo=express" alt="Express backend" />
   <img src="https://img.shields.io/badge/Database-Supabase-3ECF8E?logo=supabase&logoColor=white" alt="Supabase PostgreSQL" />
   <img src="https://img.shields.io/badge/AI-Groq%20%2B%20Gemini-FF6428" alt="Groq and Gemini AI" />
@@ -274,7 +274,7 @@ Savvy routes each AI task to the strongest free model for that workload and auto
 
 ## Tech Stack
 
-- **Frontend**: React Native (`0.81.4`), Expo SDK `54`, TypeScript, React Navigation v7, Zustand v5, Axios, `expo-av`, `expo-camera`, `expo-secure-store`, `expo-notifications`, `expo-local-authentication`
+- **Frontend**: React Native (`0.88.1`), Expo SDK `58`, TypeScript, React Navigation v7, Zustand v5, Axios, `expo-audio`, `expo-camera`, `expo-secure-store`, `expo-notifications`, `expo-local-authentication`
 - **Backend**: Node.js (`>=18`), Express 4, `pg` (node-postgres), `jsonwebtoken`, `bcryptjs`, `node-cron`, `helmet`, `express-rate-limit`, `winston`, `morgan`
 - **AI Providers**: Groq REST API (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`, `whisper-large-v3-turbo`) + Google Gemini API (`gemini-2.5-flash`, `gemini-3.5-flash-lite`)
 - **Integrations**: Swiggy MCP (`food`, `im`, `dineout` via JSON-RPC 2.0 + OAuth 2.0 PKCE), Expo Push API
@@ -371,6 +371,8 @@ npm install
 #   Physical Phone:   http://<YOUR_LAN_IP>:3000
 npm start
 ```
+
+Use an Expo Go build compatible with SDK 58. On Android, install it from the [official Expo SDK 58 download page](https://expo.dev/go?sdkVersion=58&platform=android&device=true) if the Play Store version reports an SDK mismatch.
 
 ---
 

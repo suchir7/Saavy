@@ -1,5 +1,5 @@
 /**
- * Savvy App — SDK 54 compatible
+ * Savvy App — SDK 58 compatible
  */
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
@@ -22,7 +22,7 @@ import {
 import RootNavigator from './src/navigation/RootNavigator';
 import { useSavvyStore } from './src/store';
 
-// SDK 54: preventAutoHideAsync signature unchanged but wrap in catch
+// Keep startup resilient if the native splash screen is already hidden.
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function App() {
