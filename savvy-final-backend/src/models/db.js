@@ -3,6 +3,8 @@
  * Supports DATABASE_URL (recommended for Supabase Supavisor Pooler) or DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME.
  */
 const { Pool } = require('pg');
+const fs = require('fs');
+const path = require('path');
 const logger = require('../utils/logger');
 
 let pool = null;
@@ -49,6 +51,12 @@ function buildPoolConfig() {
   } else if (!isLocal) {
     // Supabase and managed cloud Postgres require SSL
     ssl = { rejectUnauthorized: true };
+  }
+  if (process.env.DB_SSL_CA_PATH) {
+    if (ssl === false) {
+      throw new Error('DB_SSL_CA_PATH requires an SSL-enabled database connection');
+    }
+    ssl.ca = fs.readFileSync(path.resolve(process.env.DB_SSL_CA_PATH), 'utf8');
   }
 
   if (connectionString) {
