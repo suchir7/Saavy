@@ -8,16 +8,18 @@
  */
 
 const express = require('express');
+const { randomInt } = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { authenticate } = require('../middleware/auth');
-const { query } = require('../models/db');
+const { query, transaction } = require('../models/db');
 const logger = require('../utils/logger');
 
 const router = express.Router();
 router.use(authenticate);
 
 function generateInviteCode() {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  return Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
 async function getUserHousehold(userId) {
@@ -29,19 +31,26 @@ async function getUserHousehold(userId) {
 router.post('/', async (req, res) => {
   try {
     const { name } = req.body;
-    if (!name) return res.status(400).json({ error: 'name is required' });
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+      return res.status(400).json({ error: 'name must be a non-empty string of at most 80 characters' });
+    }
+    if (await getUserHousehold(req.user.id)) {
+      return res.status(409).json({ error: 'You already belong to a household' });
+    }
     const id = uuidv4();
     const inviteCode = generateInviteCode();
-    await query(
-      `INSERT INTO households (id, name, invite_code, created_by) VALUES (?, ?, ?, ?)`,
-      [id, name, inviteCode, req.user.id]
-    );
-    await query(
-      `INSERT INTO household_members (id, household_id, user_id, role) VALUES (?, ?, ?, 'admin')`,
-      [uuidv4(), id, req.user.id]
-    );
-    logger.info(`Household created: ${name} by ${req.user.id}`);
-    res.status(201).json({ id, name, invite_code: inviteCode });
+    await transaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO households (id, name, invite_code, created_by) VALUES (?, ?, ?, ?)`,
+        [id, name.trim(), inviteCode, req.user.id]
+      );
+      await tx.execute(
+        `INSERT INTO household_members (id, household_id, user_id, role) VALUES (?, ?, ?, 'admin')`,
+        [uuidv4(), id, req.user.id]
+      );
+    });
+    logger.info(`Household created: ${name.trim()} by ${req.user.id}`);
+    res.status(201).json({ id, name: name.trim(), invite_code: inviteCode });
   } catch (err) {
     logger.error('Household create error:', err.message);
     res.status(500).json({ error: 'Failed to create household' });
@@ -52,18 +61,21 @@ router.post('/', async (req, res) => {
 router.post('/join', async (req, res) => {
   try {
     const { invite_code } = req.body;
-    if (!invite_code) return res.status(400).json({ error: 'invite_code is required' });
+    if (typeof invite_code !== 'string' || !/^[A-Z0-9]{6}$/i.test(invite_code.trim())) {
+      return res.status(400).json({ error: 'invite_code must be a 6-character code' });
+    }
 
-    const households = await query(`SELECT * FROM households WHERE invite_code = ?`, [invite_code.toUpperCase()]);
+    const households = await query(`SELECT * FROM households WHERE invite_code = ?`, [invite_code.trim().toUpperCase()]);
     if (households.length === 0) return res.status(404).json({ error: 'Invalid invite code' });
 
     const household = households[0];
-    // Check not already a member
-    const existing = await query(
-      `SELECT id FROM household_members WHERE household_id = ? AND user_id = ?`,
-      [household.id, req.user.id]
-    );
-    if (existing.length > 0) return res.json({ message: 'Already a member', household_id: household.id });
+    const existing = await query(`SELECT household_id FROM household_members WHERE user_id = ? LIMIT 1`, [req.user.id]);
+    if (existing.length > 0) {
+      if (existing[0].household_id === household.id) {
+        return res.json({ message: 'Already a member', household_id: household.id });
+      }
+      return res.status(409).json({ error: 'You already belong to another household' });
+    }
 
     await query(
       `INSERT INTO household_members (id, household_id, user_id, role) VALUES (?, ?, ?, 'member')`,

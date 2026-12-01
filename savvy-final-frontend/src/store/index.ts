@@ -7,6 +7,7 @@
  */
 
 import { create } from 'zustand';
+import { isAxiosError } from 'axios';
 import * as AuthService from '../services/authService';
 import * as AIService from '../services/aiService';
 import * as PantryService from '../services/pantryService';
@@ -253,9 +254,13 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
     try {
       const items = await PantryService.getPantryItems();
       const mapped = items.map(apiItemToFrontend);
-      set({ pantryItems: mapped.length > 0 ? mapped : FALLBACK_PANTRY, pantryLoading: false });
-    } catch {
-      set({ pantryLoading: false }); // Keep fallback data
+      set({ pantryItems: mapped, pantryLoading: false });
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 404) {
+        set({ pantryItems: [], pantryLoading: false });
+        return;
+      }
+      set({ pantryLoading: false });
     }
   },
 

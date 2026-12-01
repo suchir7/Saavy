@@ -39,8 +39,7 @@ export default function SignUpScreen({ navigation }: Props) {
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [privacy,  setPrivacy]  = useState(false);
-  const [biometric,setBiometric]= useState(false);
-  const { signUp, isLoading, authError, clearAuthError } = useSavvyStore();
+  const { signUp, isLoading } = useSavvyStore();
 
   // Shake animation for validation
   const shake = useRef(new Animated.Value(0)).current;
@@ -101,13 +100,13 @@ export default function SignUpScreen({ navigation }: Props) {
           <SocialButton
             label="Continue with Apple"
             icon={<AppleIcon />}
-            onPress={() => Alert.alert('Apple Sign In', 'Apple Sign In would trigger here.')}
+            onPress={() => Alert.alert('Not available yet', 'Apple sign-up is not configured. Please use email and password.')}
             dark
           />
           <SocialButton
             label="Continue with Google"
             icon={<GoogleIcon />}
-            onPress={() => Alert.alert('Google Sign In', 'Google Sign In would trigger here.')}
+            onPress={() => Alert.alert('Not available yet', 'Google sign-up is not configured. Please use email and password.')}
           />
 
           <OrDivider label="or sign up with email" />
@@ -154,17 +153,6 @@ export default function SignUpScreen({ navigation }: Props) {
                 {' '}and{' '}
                 <Text style={styles.link}>Privacy Policy</Text>
                 {'. '}I confirm I'm 13 or older.
-              </Text>
-            }
-          />
-
-          {/* Biometric opt-in */}
-          <CheckBox
-            checked={biometric}
-            onToggle={() => setBiometric(b => !b)}
-            label={
-              <Text style={styles.privacyTxt}>
-                Enable Face ID / Fingerprint for faster sign-in
               </Text>
             }
           />

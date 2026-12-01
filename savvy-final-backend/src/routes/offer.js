@@ -14,12 +14,29 @@ const logger = require('../utils/logger');
 const router = express.Router();
 router.use(authenticate);
 
+async function getSwiggyToken(userId) {
+  const rows = await query(
+    `SELECT swiggy_access_token, swiggy_token_expires_at FROM users WHERE id = ?`,
+    [userId]
+  );
+  const user = rows[0];
+  if (!user?.swiggy_access_token) return null;
+  if (user.swiggy_token_expires_at && Number(user.swiggy_token_expires_at) < Date.now()) return null;
+  return user.swiggy_access_token;
+}
+
 // ─── POST /best ───────────────────────────────────────────────────────────────
 // Matches available offers to user's payment mode and returns best combination
 router.post('/best', async (req, res) => {
   try {
     const { cart_total, place_id, order_type = 'food' } = req.body;
-    if (!cart_total) return res.status(400).json({ error: 'cart_total is required' });
+    const cartTotal = Number(cart_total);
+    if (!Number.isFinite(cartTotal) || cartTotal <= 0) {
+      return res.status(400).json({ error: 'cart_total must be a positive number' });
+    }
+    if (!['food', 'dineout'].includes(order_type)) {
+      return res.status(400).json({ error: 'order_type must be food or dineout' });
+    }
 
     const userId = req.user.id;
 
@@ -33,7 +50,8 @@ router.post('/best', async (req, res) => {
     // Fetch offers from Swiggy MCP
     let offers = [];
     try {
-      offers = await swiggy.getOffers({ place_id, order_type });
+      const userToken = await getSwiggyToken(userId);
+      offers = await swiggy.getOffers({ place_id, order_type }, userToken);
     } catch (e) {
       logger.warn('Could not fetch Swiggy offers:', e.message);
     }
@@ -41,6 +59,7 @@ router.post('/best', async (req, res) => {
     // Score offers by savings amount
     const matched = offers
       .filter(offer => {
+        if (Number(offer.min_order || 0) > cartTotal) return false;
         // Filter by payment mode compatibility
         if (offer.payment_modes && offer.payment_modes.length > 0) {
           return offer.payment_modes.includes(paymentMode);
@@ -48,16 +67,17 @@ router.post('/best', async (req, res) => {
         return true; // universal offer
       })
       .map(offer => {
-        const savings = calculateSavings(offer, cart_total);
+        const savings = Math.min(cartTotal, calculateSavings(offer, cartTotal));
         return { ...offer, savings_inr: savings };
       })
+      .filter(offer => offer.savings_inr > 0)
       .sort((a, b) => b.savings_inr - a.savings_inr);
 
     const best = matched[0] || null;
 
     res.json({
       payment_mode: paymentMode,
-      cart_total,
+      cart_total: cartTotal,
       best_offer: best,
       all_matched_offers: matched,
       savings_summary: best
@@ -74,7 +94,11 @@ router.post('/best', async (req, res) => {
 router.get('/available', async (req, res) => {
   try {
     const { place_id, order_type = 'food' } = req.query;
-    const offers = await swiggy.getOffers({ place_id, order_type });
+    if (!['food', 'dineout'].includes(order_type)) {
+      return res.status(400).json({ error: 'order_type must be food or dineout' });
+    }
+    const userToken = await getSwiggyToken(req.user.id);
+    const offers = await swiggy.getOffers({ place_id, order_type }, userToken);
     res.json({ offers });
   } catch (err) {
     logger.error('Offers available error:', err.message);

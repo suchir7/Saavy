@@ -165,7 +165,14 @@ export default function PantryScreen() {
         {activeTab === 'pantry' ? (
           pantryLoading
             ? <ActivityIndicator style={{ marginTop: 40 }} color={Colors.orange} />
-            : Object.entries(byCategory).map(([cat, items]) => (
+            : pantryItems.length === 0
+              ? (
+                <View style={s.emptyState}>
+                  <Text style={s.emptyTitle}>Your pantry is empty</Text>
+                  <Text style={s.emptyText}>Add go-to grocery items to start tracking your household stock. Create or join a household in Split Bills first.</Text>
+                </View>
+              )
+              : Object.entries(byCategory).map(([cat, items]) => (
                 <View key={cat} style={{ marginBottom: 16 }}>
                   <Text style={s.catLabel}>{cat}</Text>
                   {items.map(item => <PantryCard key={item.id} item={item} onRemove={removePantryItem} />)}
@@ -218,6 +225,9 @@ const s = StyleSheet.create({
   scroll: { flex: 1 },
   catLabel: { fontFamily: Typography.bold, fontSize: 11, color: Colors.textSecondary, letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 6 },
   sectionNote: { fontFamily: Typography.regular, fontSize: 12, color: Colors.textSecondary, marginBottom: 12 },
+  emptyState: { backgroundColor:'#fff', borderRadius:Radius.md, borderWidth:1, borderColor:Colors.border, padding:18, marginTop:12 },
+  emptyTitle: { fontFamily:Typography.bold, fontSize:15, color:Colors.ink, marginBottom:6 },
+  emptyText: { fontFamily:Typography.regular, fontSize:12, lineHeight:18, color:Colors.textSecondary },
 });
 
 const goto = StyleSheet.create({

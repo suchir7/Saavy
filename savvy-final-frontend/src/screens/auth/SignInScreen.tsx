@@ -1,16 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   Animated, Platform, KeyboardAvoidingView, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import * as LocalAuthentication from 'expo-local-authentication';
 import * as Haptics from 'expo-haptics';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../types';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
-import { OrangeButton, SocialButton, GlassInput, CheckBox, OrDivider } from '../../components/ui';
+import { OrangeButton, SocialButton, GlassInput, OrDivider } from '../../components/ui';
 import { useSavvyStore } from '../../store';
 
 type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'SignIn'> };
@@ -29,31 +28,13 @@ const GoogleIcon = () => (
     <Path d="M9 3.64c1.2 0 2.27.41 3.12 1.22l2.34-2.34A8.73 8.73 0 0 0 9 1C5.84 1 3.1 2.48 1.85 5L4.45 7c.64-1.93 2.43-3.36 4.55-3.36z" fill="#EA4335"/>
   </Svg>
 );
-const FaceIDIcon = () => (
-  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
-    <Rect x="1" y="1" width="16" height="16" rx="4" stroke={Colors.orange} strokeWidth={1.4}/>
-    <Path d="M6 7v-.5M12 7v-.5M6.5 11.5c.6.8 1.3 1 2.5 1s1.9-.2 2.5-1" stroke={Colors.orange} strokeWidth={1.4} strokeLinecap="round"/>
-    <Path d="M9 7v2.5" stroke={Colors.orange} strokeWidth={1.4} strokeLinecap="round"/>
-  </Svg>
-);
-
 export default function SignInScreen({ navigation }: Props) {
   const [email,       setEmail]       = useState('');
   const [password,    setPassword]    = useState('');
   const [showPass,    setShowPass]    = useState(false);
-  const [saveBiometric, setSaveBiometric] = useState(true);
-  const [biometricAvailable, setBiometricAvailable] = useState(false);
   const { signIn, isLoading } = useSavvyStore();
 
   const shake = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    (async () => {
-      const compatible = await LocalAuthentication.hasHardwareAsync();
-      const enrolled   = await LocalAuthentication.isEnrolledAsync();
-      setBiometricAvailable(compatible && enrolled);
-    })();
-  }, []);
 
   const triggerShake = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -72,19 +53,6 @@ export default function SignInScreen({ navigation }: Props) {
     } catch (err: any) {
       triggerShake();
       Alert.alert('Sign in failed', err.message || 'Check your credentials and try again.');
-    }
-  };
-
-  const handleBiometric = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Sign in to Savvy',
-      fallbackLabel: 'Use password',
-      cancelLabel: 'Cancel',
-    });
-    if (result.success) {
-      // In production: retrieve stored credentials from SecureStore
-      await signIn('demo@savvy.app', 'password');
     }
   };
 
@@ -107,18 +75,8 @@ export default function SignInScreen({ navigation }: Props) {
           <Text style={styles.subheading}>Sign in to continue to Savvy</Text>
 
           {/* Social */}
-          <SocialButton label="Continue with Apple"  icon={<AppleIcon />}  onPress={() => Alert.alert('Apple Sign In')} dark />
-          <SocialButton label="Continue with Google" icon={<GoogleIcon />} onPress={() => Alert.alert('Google Sign In')} />
-
-          {/* Biometric shortcut */}
-          {biometricAvailable && (
-            <TouchableOpacity style={styles.bioBtn} onPress={handleBiometric}>
-              <FaceIDIcon />
-              <Text style={styles.bioText}>
-                {Platform.OS === 'ios' ? 'Sign in with Face ID' : 'Sign in with Fingerprint'}
-              </Text>
-            </TouchableOpacity>
-          )}
+          <SocialButton label="Continue with Apple"  icon={<AppleIcon />}  onPress={() => Alert.alert('Not available yet', 'Apple sign-in is not configured. Please use email and password.')} dark />
+          <SocialButton label="Continue with Google" icon={<GoogleIcon />} onPress={() => Alert.alert('Not available yet', 'Google sign-in is not configured. Please use email and password.')} />
 
           <OrDivider label="or sign in with email" />
 
@@ -144,22 +102,11 @@ export default function SignInScreen({ navigation }: Props) {
                   </TouchableOpacity>
                 }
               />
-              <TouchableOpacity style={styles.forgotWrap} onPress={() => Alert.alert('Reset password', 'Check your email for a reset link.')}>
+              <TouchableOpacity style={styles.forgotWrap} onPress={() => Alert.alert('Not available yet', 'Password reset is not configured. Please contact the app administrator.')}>
                 <Text style={styles.forgot}>Forgot?</Text>
               </TouchableOpacity>
             </View>
           </Animated.View>
-
-          {/* Save biometric */}
-          <CheckBox
-            checked={saveBiometric}
-            onToggle={() => setSaveBiometric(b => !b)}
-            label={
-              <Text style={styles.checkLabel}>
-                Use Face ID / Fingerprint next time
-              </Text>
-            }
-          />
 
           <OrangeButton label="Sign in" onPress={handleSignIn} loading={isLoading} style={styles.cta} />
 
@@ -181,7 +128,7 @@ export default function SignInScreen({ navigation }: Props) {
             <View style={{ flex: 1 }}>
               <Text style={styles.secTitle}>In-app security</Text>
               <Text style={styles.secBody}>
-                Your data is encrypted end-to-end. Face ID, Touch ID, and PIN lock keep your account safe.
+                Your sign-in token is stored in the device's secure storage. Sign in with your email and password.
               </Text>
             </View>
           </View>
@@ -202,19 +149,10 @@ const styles = StyleSheet.create({
   },
   heading:    { fontFamily: Typography.display,  fontSize: 26, color: Colors.ink, letterSpacing: -0.7, marginBottom: 5 },
   subheading: { fontFamily: Typography.regular, fontSize: 13, color: Colors.textSecondary, marginBottom: Spacing.xl },
-  bioBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
-    height: 46, borderRadius: Radius.md,
-    backgroundColor: Colors.orangeFade,
-    borderWidth: 1, borderColor: 'rgba(255,100,40,0.22)',
-    marginBottom: 10,
-  },
-  bioText: { fontFamily: Typography.semiBold, fontSize: 13.5, color: Colors.orangeDark },
   showPass: { fontFamily: Typography.semiBold, fontSize: 11.5, color: Colors.orange },
   passWrap: { position: 'relative' },
   forgotWrap: { position: 'absolute', top: 0, right: 0 },
   forgot:   { fontFamily: Typography.semiBold, fontSize: 11.5, color: Colors.orange },
-  checkLabel: { fontFamily: Typography.regular, fontSize: 12, color: Colors.textSecondary, lineHeight: 17 },
   cta:      { marginTop: Spacing.sm },
   switchRow:{ alignItems: 'center', marginTop: Spacing.md },
   switchTxt:{ fontFamily: Typography.regular, fontSize: 12.5, color: Colors.textSecondary },

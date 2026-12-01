@@ -362,6 +362,8 @@ npm run dev
 ```
 Verify health check: `http://localhost:3000/health`
 
+The backend connects to Supabase PostgreSQL with `DATABASE_URL`; Supabase publishable and secret API keys are not database connection credentials. The app currently uses its own JWT authentication rather than Supabase Auth. If any credential has been shared publicly or in chat, revoke it and use a replacement only in the ignored local `.env` file. Never put a Supabase secret/service-role key in the mobile app or repository.
+
 ### 2. Frontend (Expo Go / Emulator)
 ```powershell
 cd savvy-final-frontend

@@ -19,7 +19,8 @@ router.use(authenticate);
 async function getSwiggyToken(userId) {
   const rows = await query(`SELECT swiggy_access_token, swiggy_token_expires_at FROM users WHERE id = ?`, [userId]);
   const u = rows[0];
-  if (!u?.swiggy_access_token || u.swiggy_token_expires_at < Date.now()) return null;
+  if (!u?.swiggy_access_token) return null;
+  if (u.swiggy_token_expires_at && Number(u.swiggy_token_expires_at) < Date.now()) return null;
   return u.swiggy_access_token;
 }
 
@@ -28,21 +29,29 @@ router.post('/intent', async (req, res) => {
   try {
     const { message, session_id, input_mode = 'text' } = req.body;
     const userId = req.user.id;
-    if (!message) return res.status(400).json({ error: 'message is required' });
+    if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
+      return res.status(400).json({ error: 'message must be a non-empty string of at most 2000 characters' });
+    }
+    if (session_id !== undefined && (typeof session_id !== 'string' || session_id.length > 100)) {
+      return res.status(400).json({ error: 'session_id is invalid' });
+    }
+    if (!['text', 'voice'].includes(input_mode)) {
+      return res.status(400).json({ error: 'input_mode must be text or voice' });
+    }
 
     // Load session history
-    let history = [], sessionId = session_id;
-    if (sessionId) {
-      const rows = await query(`SELECT messages FROM ai_sessions WHERE id = ? AND user_id = ?`, [sessionId, userId]);
+    let history = [], sessionId;
+    if (session_id) {
+      const rows = await query(`SELECT messages FROM ai_sessions WHERE id = ? AND user_id = ?`, [session_id, userId]);
       if (rows[0]) {
+        sessionId = session_id;
         history = typeof rows[0].messages === 'string'
           ? JSON.parse(rows[0].messages || '[]')
           : (rows[0].messages || []);
       }
     }
 
-    // Detect intent via Claude
-    const intent = await detectIntent(message, history);
+    const intent = await detectIntent(message.trim(), history);
 
     // ── Act on intent: call real Swiggy MCP ──────────────────────────────────
     const userToken = await getSwiggyToken(userId);
@@ -81,7 +90,7 @@ router.post('/intent', async (req, res) => {
     }
 
     // Update history
-    history.push({ role: 'user', content: message });
+    history.push({ role: 'user', content: message.trim() });
     history.push({ role: 'assistant', content: JSON.stringify(intent) });
 
     // Persist session
@@ -92,7 +101,10 @@ router.post('/intent', async (req, res) => {
         [sessionId, userId, intent.intent || 'general', input_mode, JSON.stringify(history)]
       );
     } else {
-      await query(`UPDATE ai_sessions SET messages = ?, updated_at = NOW() WHERE id = ?`, [JSON.stringify(history), sessionId]);
+      await query(
+        `UPDATE ai_sessions SET messages = ?, updated_at = NOW() WHERE id = ? AND user_id = ?`,
+        [JSON.stringify(history), sessionId, userId]
+      );
     }
 
     logger.info(`Intent [${intent.intent}] for user ${userId} | swiggy_token: ${userToken ? 'yes' : 'mock'}`);
