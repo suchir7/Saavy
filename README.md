@@ -1,7 +1,28 @@
-# Savvy — AI Food, Grocery & Kitchen Assistant for Swiggy
+<p align="center">
+  <img src="./savvy-final-frontend/assets/icon.png" alt="Savvy app icon" width="112" />
+</p>
 
-> **Built for the Swiggy Food For Thought Challenge**
-> An AI-powered mobile companion (React Native / Expo + Node.js / Express + Supabase PostgreSQL) integrating **Swiggy MCP** (Food, Instamart, Dineout), **Multi-Model Free AI** (Groq + Google Gemini), smart pantry tracking, coupon optimization, and household bill splitting.
+<h1 align="center">Savvy</h1>
+<p align="center"><strong>Your kitchen, in good hands.</strong></p>
+<p align="center">
+  An AI-powered food and household companion that helps you order thoughtfully, shop smarter, cook with what you have, and split shared costs.
+</p>
+<p align="center"><strong>Built for the Swiggy Food For Thought Challenge</strong></p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Expo-SDK%2054-4630EB?logo=expo" alt="Expo SDK 54" />
+  <img src="https://img.shields.io/badge/React%20Native-0.81-20232A?logo=react" alt="React Native 0.81" />
+  <img src="https://img.shields.io/badge/Backend-Express-222222?logo=express" alt="Express backend" />
+  <img src="https://img.shields.io/badge/Database-Supabase-3ECF8E?logo=supabase&logoColor=white" alt="Supabase PostgreSQL" />
+  <img src="https://img.shields.io/badge/AI-Groq%20%2B%20Gemini-FF6428" alt="Groq and Gemini AI" />
+</p>
+
+<table align="center">
+  <tr>
+    <td align="center"><strong>🍽️ Choose well</strong><br />Voice and chat ordering, ranked by value</td>
+    <td align="center"><strong>🧺 Waste less</strong><br />Shared pantry and recipe cross-checks</td>
+    <td align="center"><strong>🤝 Share fairly</strong><br />Household invites and bill splitting</td>
+  </tr>
+</table>
 
 ---
 
@@ -35,6 +56,8 @@ Students and young working adults living in shared flats juggle multiple daily f
 
 **Savvy** solves this in a single assistant layered over Swiggy's **Food**, **Instamart**, and **Dineout** MCP services.
 
+> **The idea:** connect what you want to eat with what you already have, what you can afford, and who you share a kitchen with.
+
 ---
 
 ## Core Features
@@ -56,41 +79,84 @@ Students and young working adults living in shared flats juggle multiple daily f
 ## System Architecture
 
 ```mermaid
-flowchart TB
-    subgraph Client["Mobile App (React Native + Expo SDK 54)"]
-        UI["Screens: Home, AI Chat, Voice, Recipe, Pantry, Offers, Dineout, Split, Profile"]
-        Store["Zustand Store + Offline Mock Fallback"]
-        Secure["Expo SecureStore (JWT) & Camera / Audio"]
-        UI --> Store --> Secure
+flowchart LR
+    subgraph Inputs["Everyday inputs"]
+        Voice["Voice or text"]
+        Context["Budget and preferences"]
+        Kitchen["Pantry and recipes"]
+        Household["Roommates and shared orders"]
     end
 
-    subgraph Backend["Backend API (Node.js + Express)"]
-        Auth["JWT Auth Middleware & Rate Limiter"]
-        Routes["REST API (/api/v1/*)"]
-        AI["Multi-Model AI Router (Groq + Gemini + Local Fallback)"]
-        MCP["Swiggy MCP Client (JSON-RPC 2.0 + OAuth PKCE)"]
-        Cron["Node-Cron Jobs (Price Drop, Offers, Pantry)"]
-        Auth --> Routes
-        Routes --> AI
-        Routes --> MCP
-        Cron --> MCP
+    subgraph App["Savvy mobile app"]
+        UI["A calm, quick-to-use dashboard"]
+        Store["Zustand state and demo fallback"]
+        Secure["SecureStore session"]
+        Media["Camera and audio capture"]
+        UI --> Store
+        UI --> Secure
+        UI --> Media
     end
 
-    subgraph External["External Services & Storage"]
-        DB[("Supabase PostgreSQL (pg + SSL)")]
-        Groq["Groq API (GPT-OSS 120B/20B + Whisper v3 Turbo)"]
-        Gemini["Google Gemini 2.5 Flash / 3.5 Flash Lite"]
-        Swiggy["Swiggy MCP (mcp.swiggy.com/food, /im, /dineout)"]
-        ExpoPush["Expo Push Notification Service"]
+    subgraph Intelligence["AI and decision modules"]
+        API["Express API\nJWT auth and rate limits"]
+        Router["Intent and model router\nGroq, Gemini, local fallback"]
+        Modules["Pantry · Recipe · Offers · Health"]
+        Cron["Scheduled price, offer and pantry checks"]
+        API --> Router --> Modules
     end
 
-    Client -->|"HTTPS / REST + JWT"| Auth
-    Routes --> DB
+    subgraph Integrations["Connected services"]
+        MCP["Swiggy MCP"]
+        Food["Food"]
+        Instamart["Instamart"]
+        Dineout["Dineout"]
+        MCP --> Food
+        MCP --> Instamart
+        MCP --> Dineout
+        Models["Groq Whisper and LLMs\nGoogle Gemini"]
+        Push["Expo Push API"]
+    end
+
+    subgraph Data["Supabase data layer"]
+        DB[("PostgreSQL\nOrders · Pantry · Preferences\nAI sessions · Household")]
+    end
+
+    subgraph Outcomes["Useful outcomes"]
+        Review["Review before ordering"]
+        Value["Relevant carts and recipes"]
+        Savings["Savings and fair splits"]
+        Alerts["Timely pantry and offer alerts"]
+    end
+
+    Voice --> UI
+    Context --> UI
+    Kitchen --> UI
+    Household --> UI
+    Secure --> API
+    Media --> API
+    Router --> Models
+    Modules --> MCP
+    API --> DB
+    Modules --> DB
     Cron --> DB
-    AI --> Groq
-    AI --> Gemini
-    MCP -->|"JSON-RPC 2.0 / Mock Mode"| Swiggy
-    Cron --> ExpoPush
+    Cron --> Push
+    Modules --> Review
+    Modules --> Value
+    Modules --> Savings
+    Push --> Alerts
+
+    classDef inputs fill:#F4F6F9,stroke:#D5DCE7,color:#101B2D
+    classDef app fill:#FFFFFF,stroke:#AEBBD0,color:#101B2D
+    classDef ai fill:#FFF0EA,stroke:#FF9A75,color:#612B1C
+    classDef integrations fill:#EFF6FF,stroke:#A8C7F0,color:#173B69
+    classDef data fill:#EAF8F1,stroke:#8BD3AB,color:#155A3A
+    classDef outcomes fill:#FFF8ED,stroke:#E9C98A,color:#634810
+    class Voice,Context,Kitchen,Household inputs
+    class UI,Store,Secure,Media app
+    class API,Router,Modules,Cron ai
+    class MCP,Food,Instamart,Dineout,Models,Push integrations
+    class DB data
+    class Review,Value,Savings,Alerts outcomes
 ```
 
 ---

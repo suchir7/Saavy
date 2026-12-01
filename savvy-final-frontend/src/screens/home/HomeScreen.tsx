@@ -1,20 +1,23 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Animated, Platform, RefreshControl, Dimensions,
+  View, Text, StyleSheet, ScrollView, ActivityIndicator,
+  Platform, RefreshControl, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
-import * as Haptics from 'expo-haptics';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import { AnimatedPressable, StatusBadge } from '../../components/ui';
 import { useSavvyStore } from '../../store';
 
-const { width: W } = Dimensions.get('window');
-
-interface QuickAction { key: string; label: string; bg: string; icon: React.ReactNode; onPress: () => void }
+interface QuickAction {
+  key: string;
+  label: string;
+  detail: string;
+  bg: string;
+  icon: React.ReactNode;
+  onPress: () => void;
+}
 
 // ── Quick action icons ─────────────────────────────────────────────
 const FoodIcon  = () => <Svg width={17} height={17} viewBox="0 0 17 17" fill="none"><Path d="M2 5.5h13M3.5 5.5V4a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v1.5M3 5.5l1.5 9h8l1.5-9" stroke="#E8551F" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round"/></Svg>;
@@ -29,26 +32,37 @@ interface Props {
 }
 
 export default function HomeScreen({ onNavigate }: Props) {
-  const { user, pantryItems, todaySavings } = useSavvyStore();
+  const {
+    user, pantryItems, todaySavings, notifications,
+    notificationsLoading, notificationsError, loadPantry, loadNotifications,
+  } = useSavvyStore();
   const [refreshing, setRefreshing] = React.useState(false);
-  const scrollY = useRef(new Animated.Value(0)).current;
+  const { width } = useWindowDimensions();
+  const contentWidth = Math.min(width, 640);
 
   const lowStockCount = pantryItems.filter(i => i.stockLevel === 'low').length;
 
   const QUICK_ACTIONS: QuickAction[] = [
-    { key:'food',   label:'Order\nFood',   bg:'#FFF0EA', icon:<FoodIcon />,   onPress: () => onNavigate('AI')      },
-    { key:'grocer', label:'Insta-\nmart',  bg:'#ECFDF5', icon:<GrocIcon />,   onPress: () => onNavigate('AI')      },
-    { key:'pantry', label:'My\nPantry',    bg:'#F5F3FF', icon:<PantryIcon />, onPress: () => onNavigate('Pantry')  },
-    { key:'split',  label:'Split\nBills',  bg:'#FFF1F2', icon:<SplitIcon />,  onPress: () => onNavigate('Split')   },
-    { key:'dine',   label:'Dine\nOut',     bg:'#FFF8ED', icon:<DineIcon />,   onPress: () => onNavigate('Dineout') },
-    { key:'recipe', label:'Recipe\nCart',  bg:'#EFF6FF', icon:<RecipeIcon />, onPress: () => onNavigate('Recipe')  },
+    { key:'food',   label:'Order food',  detail:'Find a meal you will love', bg:'#FFF0EA', icon:<FoodIcon />,   onPress: () => onNavigate('AI')      },
+    { key:'grocer', label:'Groceries',   detail:'Shop with less guesswork',  bg:'#ECFDF5', icon:<GrocIcon />,   onPress: () => onNavigate('AI')      },
+    { key:'pantry', label:'My pantry',   detail:'See what is in stock',      bg:'#F5F3FF', icon:<PantryIcon />, onPress: () => onNavigate('Pantry')  },
+    { key:'split',  label:'Split bills', detail:'Keep shared costs clear',   bg:'#FFF1F2', icon:<SplitIcon />,  onPress: () => onNavigate('Split')   },
+    { key:'dine',   label:'Dine out',    detail:'Discover nearby offers',    bg:'#FFF8ED', icon:<DineIcon />,   onPress: () => onNavigate('Dineout') },
+    { key:'recipe', label:'Recipe cart', detail:'Cook with what you have',   bg:'#EFF6FF', icon:<RecipeIcon />, onPress: () => onNavigate('Recipe')  },
   ];
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await new Promise(r => setTimeout(r, 900));
-    setRefreshing(false);
-  }, []);
+    try {
+      await Promise.all([loadPantry(), loadNotifications()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadPantry, loadNotifications]);
+
+  React.useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
 
   const greeting = () => {
     const h = new Date().getHours();
@@ -59,39 +73,44 @@ export default function HomeScreen({ onNavigate }: Props) {
 
   const initials = user?.name
     ? user.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
-    : 'SC';
+    : 'SV';
 
-  // Header parallax
-  const headerTranslate = scrollY.interpolate({
-    inputRange: [0, 120], outputRange: [0, -30], extrapolate: 'clamp',
-  });
+  const timeAgo = (value?: string) => {
+    if (!value) return '';
+    const sentAt = Date.parse(value);
+    if (Number.isNaN(sentAt)) return '';
+    const minutes = Math.max(0, Math.floor((Date.now() - sentAt) / 60000));
+    if (minutes < 1) return 'now';
+    if (minutes < 60) return `${minutes}m`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+    return `${Math.floor(minutes / 1440)}d`;
+  };
 
   return (
     <View style={styles.root}>
-      {/* ── Dark Header ── */}
-      <Animated.View style={[styles.header, { transform: [{ translateY: headerTranslate }] }]}>
-        <LinearGradient colors={['#0C0C0E', '#1a1a1f']} style={StyleSheet.absoluteFill} />
-
-        {/* Orb accent */}
-        <View style={styles.headerOrb} />
-
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.orange} />}
+      >
         <SafeAreaView edges={['top']} style={styles.headerSafe}>
-          {/* Top row */}
           <View style={styles.headerTop}>
             <View>
               <Text style={styles.greeting}>{greeting()}</Text>
-              <Text style={styles.userName}>{user?.name ?? 'Suchir'}</Text>
+              <Text style={styles.userName}>{user?.name ?? 'there'}</Text>
             </View>
             <AnimatedPressable onPress={() => onNavigate('Profile')} style={styles.avatar}>
               <Text style={styles.avatarText}>{initials}</Text>
             </AnimatedPressable>
           </View>
 
-          {/* Hero stats card */}
           <View style={styles.heroCard}>
+            <LinearGradient colors={Colors.gradientDark} style={StyleSheet.absoluteFill} />
+            <View style={styles.headerOrb} />
             <View style={styles.heroGlow} />
-            <Text style={styles.heroLabel}>Your snapshot</Text>
-            <Text style={styles.heroTitle}>Food & Grocery{'\n'}Dashboard</Text>
+            <Text style={styles.heroLabel}>SAVVY SNAPSHOT</Text>
+            <Text style={styles.heroTitle}>Your kitchen,{'\n'}in good hands.</Text>
+            <Text style={styles.heroDescription}>Smarter meals, easier groceries, happier housemates.</Text>
             <View style={styles.statsRow}>
               {[
                 { label: 'Saved', value: `₹${todaySavings}`, color: Colors.green  },
@@ -109,27 +128,42 @@ export default function HomeScreen({ onNavigate }: Props) {
             </View>
           </View>
         </SafeAreaView>
-      </Animated.View>
 
-      {/* ── Scrollable body ── */}
-      <Animated.ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
-        scrollEventThrottle={16}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.orange} />}
-      >
-        {/* Spacer matching header */}
-        <View style={styles.headerSpacer} />
+        <View style={styles.askRow}>
+          <AnimatedPressable onPress={() => onNavigate('AI')} style={styles.askButton}>
+            <View style={styles.askMark}><Text style={styles.askMarkText}>✦</Text></View>
+            <View style={styles.askCopy}>
+              <Text style={styles.askTitle}>Ask Savvy</Text>
+              <Text style={styles.askHint}>What are you craving today?</Text>
+            </View>
+            <Text style={styles.askArrow}>→</Text>
+          </AnimatedPressable>
+          <AnimatedPressable onPress={() => onNavigate('Voice')} style={styles.voiceButton}>
+            <Text style={styles.voiceIcon}>🎙</Text>
+            <Text style={styles.voiceLabel}>Speak</Text>
+          </AnimatedPressable>
+        </View>
 
         {/* Quick access */}
         <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Quick Access</Text>
+          <View style={styles.sectionHeading}>
+            <View>
+              <Text style={styles.sectionTitle}>Your shortcuts</Text>
+              <Text style={styles.sectionHint}>Everything for a smoother kitchen</Text>
+            </View>
+          </View>
           <View style={styles.qaGrid}>
             {QUICK_ACTIONS.map(a => (
-              <AnimatedPressable key={a.key} onPress={a.onPress} style={styles.qaCard}>
+              <AnimatedPressable
+                key={a.key}
+                onPress={a.onPress}
+                style={[styles.qaCard, { width: (contentWidth - Spacing.xl * 2 - 12) / 2 }]}
+              >
                 <View style={[styles.qaIcon, { backgroundColor: a.bg }]}>{a.icon}</View>
-                <Text style={styles.qaLabel}>{a.label}</Text>
+                <View style={styles.qaCopy}>
+                  <Text style={styles.qaLabel}>{a.label}</Text>
+                  <Text style={styles.qaDetail}>{a.detail}</Text>
+                </View>
               </AnimatedPressable>
             ))}
           </View>
@@ -140,7 +174,8 @@ export default function HomeScreen({ onNavigate }: Props) {
           <AnimatedPressable onPress={() => onNavigate('Pantry')} style={styles.alertBanner}>
             <View style={styles.alertDot} />
             <Text style={styles.alertText}>
-              <Text style={{ fontFamily: Typography.bold }}>{lowStockCount} items</Text> running low — refill cart ready
+              <Text style={{ fontFamily: Typography.bold }}>{lowStockCount} {lowStockCount === 1 ? 'item' : 'items'}</Text>
+              {' '}running low in your pantry
             </Text>
             <Text style={styles.alertCta}>Review →</Text>
           </AnimatedPressable>
@@ -149,127 +184,197 @@ export default function HomeScreen({ onNavigate }: Props) {
         {/* Notifications */}
         <View style={styles.section}>
           <View style={styles.sectionRow}>
-            <Text style={styles.sectionLabel}>Notifications</Text>
-            <View style={styles.newBadge}><Text style={styles.newBadgeText}>3 new</Text></View>
+            <View>
+              <Text style={styles.sectionTitle}>Recent updates</Text>
+              <Text style={styles.sectionHint}>Helpful nudges from your kitchen</Text>
+            </View>
+            {notifications.length > 0 && (
+              <View style={styles.newBadge}>
+                <Text style={styles.newBadgeText}>{notifications.length} updates</Text>
+              </View>
+            )}
           </View>
 
-          {[
-            { id:'1', icon:'SW', iconBg:'#FFF0EA', iconColor:'#E8551F', title:'Offer alert',  msg:'40% off at Wok Express — valid till midnight.', pill:'Claim now', pillVariant:'orange' as const, time:'2m' },
-            { id:'2', icon:'PT', iconBg:'#ECFDF5', iconColor:'#059669', title:'Pantry alert', msg:'Oil & Milk running low. Refill cart ready — ₹186.', pill:'Review', pillVariant:'warning' as const, time:'8m' },
-            { id:'3', icon:'PR', iconBg:'#EFF6FF', iconColor:'#3B82F6', title:'Price drop',   msg:'Sunflower Oil dropped 15% on Instamart.', pill:'Add to cart', pillVariant:'info' as const, time:'22m' },
-          ].map(n => (
-            <AnimatedPressable
-              key={n.id}
-              onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-              style={styles.notifCard}
-            >
-              <View style={[styles.notifAv, { backgroundColor: n.iconBg }]}>
-                <Text style={[styles.notifAvTxt, { color: n.iconColor }]}>{n.icon}</Text>
-              </View>
+          {notifications.length === 0 ? (
+            <AnimatedPressable onPress={() => void loadNotifications()} style={styles.emptyActivity}>
+              <View style={styles.emptyActivityMark}><Text style={styles.emptyActivityIcon}>✦</Text></View>
               <View style={styles.notifInfo}>
-                <Text style={styles.notifTitle}>{n.title}</Text>
-                <Text style={styles.notifMsg}>{n.msg}</Text>
-                <StatusBadge label={n.pill} variant={n.pillVariant} style={{ marginTop: 5 }} />
+                <Text style={styles.notifTitle}>
+                  {notificationsError ? 'Updates unavailable' : notificationsLoading ? 'Loading updates' : 'No updates yet'}
+                </Text>
+                <Text style={styles.notifMsg}>
+                  {notificationsError ?? 'Pantry, offer and price alerts will appear here.'}
+                </Text>
               </View>
-              <Text style={styles.notifTime}>{n.time}</Text>
+              {notificationsLoading && <ActivityIndicator size="small" color={Colors.orange} />}
             </AnimatedPressable>
-          ))}
+          ) : notifications.slice(0, 4).map((notification: any, index: number) => {
+            const type = String(notification.type ?? '').toLowerCase();
+            const isPantry = type.includes('pantry');
+            const isOffer = type.includes('offer') || type.includes('price');
+            const iconBg = isPantry ? '#ECFDF5' : isOffer ? '#FFF0EA' : '#EFF6FF';
+            const iconColor = isPantry ? '#059669' : isOffer ? '#E8551F' : '#3B82F6';
+            const destination = isPantry ? 'Pantry' : isOffer ? 'Offers' : 'AI';
+            const title = String(notification.title ?? 'Kitchen update');
+            const body = String(notification.body ?? '');
+
+            return (
+              <AnimatedPressable
+                key={String(notification.id ?? `${type}-${index}`)}
+                onPress={() => onNavigate(destination)}
+                style={styles.notifCard}
+              >
+                <View style={[styles.notifAv, { backgroundColor: iconBg }]}>
+                  <Text style={[styles.notifAvTxt, { color: iconColor }]}>{isPantry ? 'PT' : isOffer ? 'OF' : 'SV'}</Text>
+                </View>
+                <View style={styles.notifInfo}>
+                  <Text style={styles.notifTitle}>{title}</Text>
+                  <Text style={styles.notifMsg}>{body}</Text>
+                  <StatusBadge
+                    label={isPantry ? 'PANTRY' : isOffer ? 'SAVINGS' : 'UPDATE'}
+                    variant={isPantry ? 'success' : isOffer ? 'orange' : 'info'}
+                    style={{ marginTop: 5 }}
+                  />
+                </View>
+                <Text style={styles.notifTime}>{timeAgo(notification.sent_at)}</Text>
+              </AnimatedPressable>
+            );
+          })}
         </View>
-      </Animated.ScrollView>
+      </ScrollView>
     </View>
   );
 }
 
-const HEADER_H = Platform.OS === 'ios' ? 260 : 240;
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.offWhite },
-
-  header: {
-    position: 'absolute', top: 0, left: 0, right: 0,
-    zIndex: 10, overflow: 'hidden',
+  scrollContent: {
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.xl,
+    paddingTop: Spacing.sm,
+    paddingBottom: 128,
   },
-  headerSafe: { paddingHorizontal: Spacing.xl },
+  headerSafe: { paddingHorizontal: 0 },
   headerOrb: {
-    position: 'absolute', width: 180, height: 180, borderRadius: 90,
-    backgroundColor: 'rgba(255,100,40,0.20)', top: -50, right: -40,
+    position: 'absolute', width: 230, height: 230, borderRadius: 115,
+    backgroundColor: 'rgba(255,100,40,0.08)', top: -115, right: -95,
   },
 
   headerTop: {
     flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'flex-start', paddingTop: Spacing.sm, marginBottom: Spacing.md,
+    alignItems: 'center', paddingTop: Spacing.xs, marginBottom: Spacing.lg,
   },
-  greeting: { fontFamily: Typography.regular, fontSize: 11, color: 'rgba(255,255,255,0.35)', marginBottom: 2 },
-  userName: { fontFamily: Typography.display, fontSize: 20, color: '#fff', letterSpacing: -0.5 },
+  greeting: { fontFamily: Typography.medium, fontSize: 12, color: Colors.textSecondary, marginBottom: 2 },
+  userName: { fontFamily: Typography.display, fontSize: 24, color: Colors.ink, letterSpacing: -0.5 },
   avatar: {
-    width: 38, height: 38, borderRadius: 19,
-    backgroundColor: 'rgba(255,100,40,0.2)',
-    borderWidth: 1.5, borderColor: 'rgba(255,100,40,0.38)',
+    width: 44, height: 44, borderRadius: 22,
+    backgroundColor: Colors.orangePale,
+    borderWidth: 1, borderColor: 'rgba(255,100,40,0.18)',
     alignItems: 'center', justifyContent: 'center',
   },
-  avatarText: { fontFamily: Typography.bold, fontSize: 12, color: Colors.orangeLight },
+  avatarText: { fontFamily: Typography.bold, fontSize: 13, color: Colors.orangeDark },
 
   heroCard: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
-    borderRadius: Radius.lg, padding: 14,
-    marginBottom: Spacing.md,
+    borderRadius: Radius.xl, padding: Spacing.lg,
+    marginBottom: Spacing.xl,
     position: 'relative', overflow: 'hidden',
+    ...Platform.select({
+      ios: { shadowColor: '#101B2D', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.18, shadowRadius: 18 },
+      android: { elevation: 5 },
+    }),
   },
   heroGlow: {
-    position: 'absolute', right: -28, top: -28,
-    width: 100, height: 100, borderRadius: 50,
-    backgroundColor: 'rgba(255,100,40,0.20)',
+    position: 'absolute', right: -38, bottom: -62,
+    width: 180, height: 180, borderRadius: 90,
+    backgroundColor: 'rgba(255,100,40,0.12)',
   },
-  heroLabel: { fontFamily: Typography.regular, fontSize: 9.5, color: 'rgba(255,255,255,0.3)', marginBottom: 3 },
-  heroTitle: { fontFamily: Typography.display, fontSize: 16, color: '#fff', letterSpacing: -0.4, marginBottom: 12, lineHeight: 21 },
-  statsRow: { flexDirection: 'row', gap: 7 },
-  statBox: { flex: 1, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 10, padding: 9 },
-  statLabel: { fontFamily: Typography.medium, fontSize: 8.5, color: 'rgba(255,255,255,0.32)', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 },
-  statValue: { fontFamily: Typography.display, fontSize: 18, color: '#fff', letterSpacing: -0.4 },
-  statSub:   { fontFamily: Typography.regular, fontSize: 8.5, marginTop: 1 },
+  heroLabel: { fontFamily: Typography.bold, fontSize: 9, color: 'rgba(255,255,255,0.55)', letterSpacing: 1.2, marginBottom: 7 },
+  heroTitle: { fontFamily: Typography.display, fontSize: 24, color: '#fff', letterSpacing: -0.5, marginBottom: 3, lineHeight: 29 },
+  heroDescription: { fontFamily: Typography.regular, fontSize: 11, color: 'rgba(255,255,255,0.65)', marginBottom: Spacing.md },
+  statsRow: { flexDirection: 'row', gap: 8 },
+  statBox: { flex: 1, backgroundColor: 'rgba(255,255,255,0.09)', borderRadius: 12, padding: 10 },
+  statLabel: { fontFamily: Typography.medium, fontSize: 8, color: 'rgba(255,255,255,0.58)', textTransform: 'uppercase', letterSpacing: 0.55, marginBottom: 3 },
+  statValue: { fontFamily: Typography.display, fontSize: 17, color: '#fff', letterSpacing: -0.3 },
+  statSub:   { fontFamily: Typography.regular, fontSize: 8, marginTop: 1 },
 
-  scrollContent: { paddingBottom: 100 },
-  headerSpacer:  { height: HEADER_H },
+  askRow: { flexDirection: 'row', gap: 10, marginBottom: Spacing.xl },
+  askButton: {
+    flex: 1, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: Colors.white, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border,
+    paddingHorizontal: 12, ...Platform.select({
+      ios: { shadowColor: '#101B2D', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 8 },
+      android: { elevation: 2 },
+    }),
+  },
+  askMark: { width: 34, height: 34, borderRadius: 12, backgroundColor: Colors.orangePale, alignItems: 'center', justifyContent: 'center' },
+  askMarkText: { fontFamily: Typography.bold, fontSize: 19, color: Colors.orangeDark },
+  askCopy: { flex: 1 },
+  askTitle: { fontFamily: Typography.bold, fontSize: 12, color: Colors.ink },
+  askHint: { fontFamily: Typography.regular, fontSize: 10, color: Colors.textSecondary, marginTop: 2 },
+  askArrow: { fontFamily: Typography.bold, fontSize: 18, color: Colors.orangeDark },
+  voiceButton: {
+    width: 64, minHeight: 58, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: Colors.orange, borderRadius: Radius.lg, gap: 1,
+  },
+  voiceIcon: { fontSize: 18 },
+  voiceLabel: { fontFamily: Typography.semiBold, fontSize: 9, color: Colors.white },
 
-  section:     { paddingHorizontal: Spacing.lg, marginBottom: Spacing.md },
-  sectionRow:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  sectionLabel:{ fontFamily: Typography.bold, fontSize: 11, color: 'rgba(0,0,0,0.3)', letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 10, marginTop: 2 },
-  newBadge:    { backgroundColor: 'rgba(255,100,40,0.10)', borderRadius: Radius.full, paddingHorizontal: 9, paddingVertical: 2 },
-  newBadgeText:{ fontFamily: Typography.bold, fontSize: 10, color: '#C84A1A' },
+  section: { marginBottom: Spacing.xl },
+  sectionHeading: { marginBottom: Spacing.md },
+  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing.md },
+  sectionTitle: { fontFamily: Typography.bold, fontSize: 16, color: Colors.ink, letterSpacing: -0.2 },
+  sectionHint: { fontFamily: Typography.regular, fontSize: 10, color: Colors.textSecondary, marginTop: 3 },
+  newBadge: { backgroundColor: Colors.orangePale, borderRadius: Radius.full, paddingHorizontal: 9, paddingVertical: 5 },
+  newBadgeText: { fontFamily: Typography.bold, fontSize: 9, color: Colors.orangeDark },
 
-  qaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  qaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   qaCard: {
-    width: (W - Spacing.lg * 2 - 8 * 2) / 3 - 0.5,
-    backgroundColor: 'rgba(255,255,255,0.72)',
-    borderRadius: Radius.lg, borderWidth: 1, borderColor: 'rgba(255,255,255,0.88)',
-    paddingVertical: 11, paddingHorizontal: 6,
-    alignItems: 'center', gap: 6,
-    ...Platform.select({ ios: { shadowColor:'#000', shadowOffset:{width:0,height:2}, shadowOpacity:0.06, shadowRadius:6 }, android:{elevation:2} }),
+    minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 10,
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border,
+    paddingVertical: 11, paddingHorizontal: 10,
+    ...Platform.select({
+      ios: { shadowColor: '#101B2D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6 },
+      android: { elevation: 1 },
+    }),
   },
-  qaIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  qaLabel: { fontFamily: Typography.semiBold, fontSize: 10, color: Colors.ink, textAlign: 'center', lineHeight: 14 },
+  qaIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  qaCopy: { flex: 1 },
+  qaLabel: { fontFamily: Typography.semiBold, fontSize: 11, color: Colors.ink, lineHeight: 15 },
+  qaDetail: { fontFamily: Typography.regular, fontSize: 8.5, color: Colors.textSecondary, lineHeight: 12, marginTop: 2 },
 
   alertBanner: {
-    marginHorizontal: Spacing.lg, marginBottom: Spacing.sm,
+    marginBottom: Spacing.xl,
     backgroundColor: '#FFF8EC',
-    borderRadius: Radius.md, borderWidth: 1, borderColor: 'rgba(201,168,76,0.25)',
-    flexDirection: 'row', alignItems: 'center', gap: 9, padding: 12,
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: 'rgba(201,168,76,0.25)',
+    flexDirection: 'row', alignItems: 'center', gap: 9, padding: 14,
   },
   alertDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.amber },
   alertText: { flex: 1, fontFamily: Typography.regular, fontSize: 12, color: '#6B4800', lineHeight: 16 },
   alertCta:  { fontFamily: Typography.bold, fontSize: 11, color: '#C9841C' },
 
   notifCard: {
-    backgroundColor: 'rgba(255,255,255,0.72)',
-    borderRadius: Radius.md, borderWidth: 1, borderColor: 'rgba(255,255,255,0.88)',
-    padding: 12, flexDirection: 'row', gap: 10, marginBottom: 8,
-    ...Platform.select({ ios: { shadowColor:'#000', shadowOffset:{width:0,height:1}, shadowOpacity:0.05, shadowRadius:4 }, android:{elevation:2} }),
+    backgroundColor: Colors.white,
+    borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border,
+    padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 9,
+    ...Platform.select({
+      ios: { shadowColor: '#101B2D', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.035, shadowRadius: 4 },
+      android: { elevation: 1 },
+    }),
   },
   notifAv:   { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   notifAvTxt:{ fontFamily: Typography.bold, fontSize: 11 },
   notifInfo: { flex: 1 },
-  notifTitle:{ fontFamily: Typography.semiBold, fontSize: 12.5, color: Colors.ink },
-  notifMsg:  { fontFamily: Typography.regular, fontSize: 11, color: Colors.textSecondary, marginTop: 2, lineHeight: 15 },
-  notifTime: { fontFamily: Typography.regular, fontSize: 10, color: 'rgba(0,0,0,0.22)' },
+  notifTitle:{ fontFamily: Typography.semiBold, fontSize: 12, color: Colors.ink },
+  notifMsg:  { fontFamily: Typography.regular, fontSize: 10, color: Colors.textSecondary, marginTop: 3, lineHeight: 15 },
+  notifTime: { fontFamily: Typography.medium, fontSize: 9, color: Colors.textTertiary },
+  emptyActivity: {
+    backgroundColor: Colors.white, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border,
+    padding: 14, flexDirection: 'row', alignItems: 'center', gap: 11,
+  },
+  emptyActivityMark: { width: 36, height: 36, borderRadius: 18, backgroundColor: Colors.orangePale, alignItems: 'center', justifyContent: 'center' },
+  emptyActivityIcon: { fontFamily: Typography.bold, fontSize: 18, color: Colors.orangeDark },
 });

@@ -4,11 +4,11 @@ export const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('wi
 
 export const Colors = {
   // Core
-  ink:        '#0C0C0E',
-  ink2:       '#1A1A1F',
+  ink:        '#101B2D',
+  ink2:       '#1B2A42',
   white:      '#FFFFFF',
-  offWhite:   '#F0F0F2',
-  surface:    '#F7F7F9',
+  offWhite:   '#F4F6F9',
+  surface:    '#FFFFFF',
 
   // Orange — primary brand accent
   orange:     '#FF6428',
@@ -30,16 +30,16 @@ export const Colors = {
   bluePale:   '#EFF6FF',
 
   // Text
-  textPrimary:    '#111111',
-  textSecondary:  'rgba(0,0,0,0.45)',
-  textTertiary:   'rgba(0,0,0,0.28)',
+  textPrimary:    '#101B2D',
+  textSecondary:  'rgba(16,27,45,0.58)',
+  textTertiary:   'rgba(16,27,45,0.38)',
   textOnDark:     '#FFFFFF',
   textOnDarkMuted:'rgba(255,255,255,0.45)',
 
   // Border — unified alias (was missing, caused crashes in all new screens)
-  border:        'rgba(0,0,0,0.09)',
+  border:        'rgba(16,27,45,0.09)',
   borderLight:   'rgba(255,255,255,0.70)',
-  borderMid:     'rgba(0,0,0,0.09)',
+  borderMid:     'rgba(16,27,45,0.09)',
 
   // Glass
   glassWhite:   'rgba(255,255,255,0.22)',
@@ -48,8 +48,8 @@ export const Colors = {
 
   // Gradients
   gradientOrange: ['#FF7A45', '#E8461A'] as const,
-  gradientDark:   ['#0C0C0E', '#1A1A1F'] as const,
-  gradientSplash: ['#0C0C0E', '#1a1a1f'] as const,
+  gradientDark:   ['#101B2D', '#1B2A42'] as const,
+  gradientSplash: ['#101B2D', '#1B2A42'] as const,
 
   transparent: 'transparent',
 };

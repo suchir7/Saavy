@@ -114,6 +114,8 @@ interface SavvyStore {
 
   splitBills: SplitBill[];
   notifications: any[];
+  notificationsLoading: boolean;
+  notificationsError: string | null;
   todaySavings: number;
 
   signUp: (name: string, email: string, password: string) => Promise<void>;
@@ -183,6 +185,8 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
 
   splitBills: FALLBACK_SPLITS,
   notifications: [],
+  notificationsLoading: false,
+  notificationsError: null,
   todaySavings: 87,
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -390,11 +394,20 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
   setOfferCategory: (cat) => set({ selectedOfferCategory: cat }),
 
   loadNotifications: async () => {
+    set({ notificationsLoading: true, notificationsError: null });
     try {
       const api = (await import('../services/api')).default;
       const { data } = await api.get('/alert/notifications?limit=10');
-      if (data?.notifications) set({ notifications: data.notifications });
-    } catch { /* silent — not critical for demo */ }
+      if (!Array.isArray(data?.notifications)) {
+        throw new Error('Invalid notifications response');
+      }
+      set({ notifications: data.notifications, notificationsLoading: false });
+    } catch {
+      set({
+        notificationsLoading: false,
+        notificationsError: 'Could not load updates. Pull down to try again.',
+      });
+    }
   },
 }));
 

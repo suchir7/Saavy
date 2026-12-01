@@ -33,11 +33,10 @@ export default function MainLayout() {
     const t = tab as Tab;
     if (t === activeTab) return;
     setPrevTab(activeTab);
-    Animated.sequence([
-      Animated.timing(fadeAnim, { toValue: 0, duration: 80,  useNativeDriver: true }),
-      Animated.timing(fadeAnim, { toValue: 1, duration: 180, useNativeDriver: true }),
-    ]).start();
+    fadeAnim.stopAnimation();
+    fadeAnim.setValue(0);
     setActiveTab(t);
+    Animated.timing(fadeAnim, { toValue: 1, duration: 160, useNativeDriver: true }).start();
   };
 
   const goBack = () => switchTab(prevTab === activeTab ? 'Home' : prevTab);
