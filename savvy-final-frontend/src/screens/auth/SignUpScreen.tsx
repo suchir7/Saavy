@@ -1,0 +1,211 @@
+import React, { useState, useRef } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  Animated, Platform, KeyboardAvoidingView, Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import Svg, { Path, Circle } from 'react-native-svg';
+import { RootStackParamList } from '../../types';
+import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
+import {
+  OrangeButton, SocialButton, GlassInput, CheckBox, OrDivider,
+} from '../../components/ui';
+import { useSavvyStore } from '../../store';
+
+type Props = { navigation: NativeStackNavigationProp<RootStackParamList, 'SignUp'> };
+
+// ── Apple icon ────────────────────────────────────────────────────
+const AppleIcon = () => (
+  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
+    <Path d="M12.5 2.5C12.5 2.5 13.2 4 12.2 5.8C11.2 7.5 9.8 7 9.8 7C9.8 7 9 5.5 10 3.5C11 1.8 12.5 2.5 12.5 2.5z" fill="white"/>
+    <Path d="M6.5 7.5C6.5 7.5 4.2 8 3.8 11C3.3 14 5.3 15 6.2 14.6C6.7 14.4 7.5 14.1 8.5 14.6C9.5 15 11 15 12 14C13 13 12.5 11.5 12.5 11.5C12.5 11.5 10.5 11 10 9C9.5 7 11 5.8 11 5.8C11 5.8 9 5 7.5 5.8C6.8 6.2 6.5 7.5 6.5 7.5z" fill="white"/>
+  </Svg>
+);
+
+// ── Google icon ───────────────────────────────────────────────────
+const GoogleIcon = () => (
+  <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
+    <Path d="M16.5 9.2c0-.56-.05-1.1-.14-1.62H9v3.07h4.17c-.18.97-.73 1.8-1.56 2.35v1.96h2.52c1.47-1.36 2.37-3.36 2.37-5.76z" fill="#4285F4"/>
+    <Path d="M9 17c2.16 0 3.97-.71 5.28-1.94l-2.52-1.96c-.71.48-1.63.76-2.76.76-2.12 0-3.91-1.43-4.55-3.36H1.85v2.02C3.1 15.52 5.84 17 9 17z" fill="#34A853"/>
+    <Path d="M4.45 10.5A5.3 5.3 0 0 1 4.16 9c0-.52.09-1.03.29-1.5V5.48H1.85A8.97 8.97 0 0 0 1 9c0 1.45.35 2.82.97 4.02L4.45 10.5z" fill="#FBBC05"/>
+    <Path d="M9 3.64c1.2 0 2.27.41 3.12 1.22l2.34-2.34A8.73 8.73 0 0 0 9 1C5.84 1 3.1 2.48 1.85 5L4.45 7c.64-1.93 2.43-3.36 4.55-3.36z" fill="#EA4335"/>
+  </Svg>
+);
+
+export default function SignUpScreen({ navigation }: Props) {
+  const [name,     setName]     = useState('');
+  const [email,    setEmail]    = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [privacy,  setPrivacy]  = useState(false);
+  const [biometric,setBiometric]= useState(false);
+  const { signUp, isLoading, authError, clearAuthError } = useSavvyStore();
+
+  // Shake animation for validation
+  const shake = useRef(new Animated.Value(0)).current;
+  const triggerShake = () => {
+    Animated.sequence([
+      Animated.timing(shake, { toValue: 8,  duration: 60, useNativeDriver: true }),
+      Animated.timing(shake, { toValue: -8, duration: 60, useNativeDriver: true }),
+      Animated.timing(shake, { toValue: 6,  duration: 60, useNativeDriver: true }),
+      Animated.timing(shake, { toValue: 0,  duration: 60, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const handleSignUp = async () => {
+    if (!name.trim() || !email.trim() || !password.trim()) {
+      triggerShake();
+      Alert.alert('Missing fields', 'Please fill in all fields.');
+      return;
+    }
+    if (!privacy) {
+      triggerShake();
+      Alert.alert('Privacy Policy', 'Please agree to the Terms & Privacy Policy to continue.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Weak password', 'Password must be at least 6 characters.');
+      return;
+    }
+    try {
+      await signUp(name.trim(), email.trim().toLowerCase(), password);
+    } catch (err: any) {
+      Alert.alert('Sign up failed', err.message || 'Please try again.');
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Back */}
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+            <Svg width={14} height={14} viewBox="0 0 14 14" fill="none">
+              <Path d="M9 2L4 7l5 5" stroke={Colors.ink} strokeWidth={1.8} strokeLinecap="round"/>
+            </Svg>
+          </TouchableOpacity>
+
+          {/* Header */}
+          <Text style={styles.heading}>Create account</Text>
+          <Text style={styles.subheading}>Join Savvy and start saving smarter</Text>
+
+          {/* Social */}
+          <SocialButton
+            label="Continue with Apple"
+            icon={<AppleIcon />}
+            onPress={() => Alert.alert('Apple Sign In', 'Apple Sign In would trigger here.')}
+            dark
+          />
+          <SocialButton
+            label="Continue with Google"
+            icon={<GoogleIcon />}
+            onPress={() => Alert.alert('Google Sign In', 'Google Sign In would trigger here.')}
+          />
+
+          <OrDivider label="or sign up with email" />
+
+          {/* Fields */}
+          <Animated.View style={{ transform: [{ translateX: shake }] }}>
+            <GlassInput
+              label="Full name"
+              placeholder="Suchir Pitti"
+              value={name}
+              onChangeText={setName}
+              autoCapitalize="words"
+            />
+            <GlassInput
+              label="Email address"
+              placeholder="you@email.com"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+            <GlassInput
+              label="Password"
+              placeholder="Min 6 characters"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPass}
+              rightElement={
+                <TouchableOpacity onPress={() => setShowPass(p => !p)}>
+                  <Text style={styles.showPass}>{showPass ? 'Hide' : 'Show'}</Text>
+                </TouchableOpacity>
+              }
+            />
+          </Animated.View>
+
+          {/* Privacy policy */}
+          <CheckBox
+            checked={privacy}
+            onToggle={() => setPrivacy(p => !p)}
+            label={
+              <Text style={styles.privacyTxt}>
+                I agree to Savvy's{' '}
+                <Text style={styles.link}>Terms of Service</Text>
+                {' '}and{' '}
+                <Text style={styles.link}>Privacy Policy</Text>
+                {'. '}I confirm I'm 13 or older.
+              </Text>
+            }
+          />
+
+          {/* Biometric opt-in */}
+          <CheckBox
+            checked={biometric}
+            onToggle={() => setBiometric(b => !b)}
+            label={
+              <Text style={styles.privacyTxt}>
+                Enable Face ID / Fingerprint for faster sign-in
+              </Text>
+            }
+          />
+
+          {/* CTA */}
+          <OrangeButton
+            label="Create account"
+            onPress={handleSignUp}
+            loading={isLoading}
+            style={styles.cta}
+          />
+
+          {/* Sign in link */}
+          <TouchableOpacity onPress={() => navigation.navigate('SignIn')} style={styles.switchRow}>
+            <Text style={styles.switchTxt}>
+              Already have an account?{' '}
+              <Text style={styles.link}>Sign in</Text>
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe:     { flex: 1, backgroundColor: Colors.offWhite },
+  scroll:   { paddingHorizontal: Spacing.xl, paddingTop: Spacing.lg, paddingBottom: Spacing['4xl'] },
+  backBtn:  {
+    width: 34, height: 34, borderRadius: Radius.sm,
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderWidth: 1, borderColor: 'rgba(0,0,0,0.09)',
+    alignItems: 'center', justifyContent: 'center',
+    marginBottom: Spacing.xl,
+  },
+  heading:    { fontFamily: Typography.display,  fontSize: 26, color: Colors.ink, letterSpacing: -0.7, marginBottom: 5 },
+  subheading: { fontFamily: Typography.regular, fontSize: 13, color: Colors.textSecondary, marginBottom: Spacing.xl },
+  showPass:   { fontFamily: Typography.semiBold, fontSize: 11.5, color: Colors.orange },
+  privacyTxt: { fontFamily: Typography.regular, fontSize: 11.5, color: Colors.textSecondary, lineHeight: 17, flex: 1 },
+  link:       { color: Colors.orange, fontFamily: Typography.semiBold },
+  cta:        { marginTop: Spacing.sm },
+  switchRow:  { alignItems: 'center', marginTop: Spacing.md },
+  switchTxt:  { fontFamily: Typography.regular, fontSize: 12.5, color: Colors.textSecondary },
+});
