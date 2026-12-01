@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const axios = require('axios');
 const { normaliseRestaurants, searchDineout } = require('../src/services/swiggy');
+const servicePath = require.resolve('../src/services/swiggy');
 
 test('restaurant normalization preserves location and distance metadata', () => {
   const [restaurant] = normaliseRestaurants({
@@ -30,4 +32,34 @@ test('Dineout mock search applies city, cuisine, price, distance, and rating fil
   });
 
   assert.deepEqual(restaurants.map(restaurant => restaurant.name), ['Behrouz Biryani']);
+});
+
+test('configured Swiggy failures are surfaced instead of replaced with sample results', async () => {
+  const previousClientId = process.env.SWIGGY_CLIENT_ID;
+  const previousClientSecret = process.env.SWIGGY_CLIENT_SECRET;
+  const originalPost = axios.post;
+  const originalModule = require.cache[servicePath];
+  process.env.SWIGGY_CLIENT_ID = 'test-client';
+  process.env.SWIGGY_CLIENT_SECRET = 'test-secret';
+  delete require.cache[servicePath];
+  axios.post = async () => {
+    const error = new Error('provider unavailable');
+    error.response = { status: 503 };
+    throw error;
+  };
+
+  try {
+    const liveSwiggy = require('../src/services/swiggy');
+    await assert.rejects(liveSwiggy.searchDineout({}, 'test-token'), {
+      code: 'SWIGGY_MCP_UNAVAILABLE',
+    });
+  } finally {
+    axios.post = originalPost;
+    if (previousClientId === undefined) delete process.env.SWIGGY_CLIENT_ID;
+    else process.env.SWIGGY_CLIENT_ID = previousClientId;
+    if (previousClientSecret === undefined) delete process.env.SWIGGY_CLIENT_SECRET;
+    else process.env.SWIGGY_CLIENT_SECRET = previousClientSecret;
+    if (originalModule) require.cache[servicePath] = originalModule;
+    else delete require.cache[servicePath];
+  }
 });

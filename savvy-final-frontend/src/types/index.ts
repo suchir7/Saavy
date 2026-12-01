@@ -32,11 +32,13 @@ export interface FoodResult {
   id: string;
   name: string;
   restaurant: string;
-  price: number;
-  rating: number;
-  deliveryTime: number;
+  price: number | null;
+  rating?: number;
+  deliveryTime?: number;
   emoji: string;
-  valueScore: number;
+  valueScore?: number;
+  distanceKm?: number | null;
+  locality?: string | null;
   isBestValue?: boolean;
   cuisine: string;
 }
@@ -46,6 +48,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   results?: FoodResult[];
+  intent?: string;
+  source?: 'swiggy' | 'mock';
   timestamp: string;
 }
 

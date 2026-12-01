@@ -36,7 +36,9 @@ async function callTool(service, toolName, args = {}, userToken = null) {
   } catch (err) {
     if (err.response?.status === 401) { const e = new Error('SWIGGY_TOKEN_EXPIRED'); e.code = 'SWIGGY_TOKEN_EXPIRED'; throw e; }
     logger.error(`[MCP] ${toolName} failed: ${err.message}`);
-    return getMockResult(toolName, args);
+    const failure = new Error('Swiggy service is temporarily unavailable');
+    failure.code = 'SWIGGY_MCP_UNAVAILABLE';
+    throw failure;
   }
 }
 

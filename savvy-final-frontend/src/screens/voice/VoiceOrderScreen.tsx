@@ -23,6 +23,7 @@ interface AIResult {
   results: any[];
   recipe?: RecipePreview;
   reply?: string;
+  source?: 'swiggy' | 'mock';
 }
 
 interface Props {
@@ -49,6 +50,7 @@ export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
   const [aiResult, setAIResult]   = useState<AIResult | null>(null);
   const [pendingFoodChoice, setPendingFoodChoice] = useState<{ dish: string | null; mode: 'order' | 'cook' | null; context: string } | null>(null);
   const [pendingRecipeDish, setPendingRecipeDish] = useState<string | null>(null);
+  const [currentSessionId, setCurrentSessionId] = useState<string | undefined>();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseLoop = useRef<Animated.CompositeAnimation | null>(null);
@@ -118,13 +120,8 @@ export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
         return;
       }
       if (pendingRecipeDish) {
-        setAIResult({
-          intent: { intent: 'recipe_cart', dish: pendingRecipeDish },
-          results: [],
-          reply: `Say “OK” to review the cart for ${pendingRecipeDish}, or “Cancel” to stop.`,
-        });
-        setPhase('result');
-        return;
+        requestMessage = `I chose to cook ${pendingRecipeDish}, but I want a different recipe: ${recognizedText}. Keep my earlier dietary and health preferences.`;
+        setPendingRecipeDish(null);
       }
 
       if (pendingFoodChoice) {
@@ -135,11 +132,13 @@ export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
           return;
         }
         const mode = pendingFoodChoice.mode || getVoiceFoodMode(recognizedText);
+        const updatedContext = `${pendingFoodChoice.context} ${recognizedText}`.trim();
         if (!mode) {
+          setPendingFoodChoice({ ...pendingFoodChoice, context: updatedContext });
           setAIResult({
             intent: { intent: 'choose_food_mode', dish: pendingFoodChoice.dish || undefined },
             results: [],
-            reply: `Would you like to ${pendingFoodChoice.dish ? `order ${pendingFoodChoice.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`,
+            reply: `Got it: ${recognizedText}. Would you like to ${pendingFoodChoice.dish ? `order ${pendingFoodChoice.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`,
           });
           setPhase('result');
           return;
@@ -158,20 +157,22 @@ export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
           setPhase('result');
           return;
         }
-        requestMessage = `I want to ${mode} ${dish}. Preserve any constraints from the original request: ${pendingFoodChoice.context}`;
+        requestMessage = `I want to ${mode} ${dish}. Preserve these preferences: ${updatedContext}`;
         setPendingFoodChoice(null);
       }
 
       const { data } = await api.post('/ai/intent', {
         message: requestMessage,
         input_mode: 'voice',
+        session_id: currentSessionId,
       });
+      setCurrentSessionId(data.session_id);
       if (data.intent?.intent === 'choose_food_mode') {
         setPendingFoodChoice({ dish: data.intent.dish || null, mode: null, context: recognizedText });
-        data.reply = `Would you like to ${data.intent.dish ? `order ${data.intent.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`;
+        data.reply = data.reply || `Would you like to ${data.intent.dish ? `order ${data.intent.dish}` : 'order food'} or cook at home? Say “Order” or “Cook”.`;
       } else if (data.intent?.intent === 'recipe_cart' && data.recipe) {
         setPendingRecipeDish(data.recipe.dish_name);
-        data.reply = formatVoiceRecipe(data.recipe);
+        data.reply = `${data.reply || ''}\n\n${formatVoiceRecipe(data.recipe)}`.trim();
       }
       setAIResult(data);
       setPhase('result');
@@ -291,12 +292,18 @@ export default function VoiceOrderScreen({ onBack, onRecipeConfirmed }: Props) {
                   <Text style={s.resultMeta}>{r.cuisine || r.unit || ''}</Text>
                 </View>
                 <View style={s.resultRight}>
-                  <Text style={s.resultPrice}>₹{r.price}</Text>
+                  {Number.isFinite(Number(r.price)) && Number(r.price) > 0 && (
+                    <Text style={s.resultPrice}>₹{r.price}</Text>
+                  )}
                   {r.rating && <Text style={s.resultRating}>⭐ {r.rating}</Text>}
                   {r.delivery_time_mins && <Text style={s.resultTime}>🕐 {r.delivery_time_mins}m</Text>}
                 </View>
               </View>
             ))}
+
+            {aiResult.source === 'mock' && aiResult.results?.length > 0 && (
+              <Text style={s.sourceNote}>Sample results · live Swiggy data is not connected</Text>
+            )}
 
             {aiResult.reply && (
               <View style={s.replyBox}>
@@ -340,6 +347,7 @@ const s = StyleSheet.create({
   resultPrice: { fontFamily: Typography.bold, fontSize: 14, color: Colors.ink },
   resultRating: { fontFamily: Typography.regular, fontSize: 11.5, color: Colors.textSecondary },
   resultTime: { fontFamily: Typography.regular, fontSize: 11.5, color: Colors.textSecondary },
+  sourceNote: { fontFamily: Typography.regular, fontSize: 11.5, color: Colors.textSecondary, marginBottom: 8 },
   replyBox: { backgroundColor: Colors.surface, borderRadius: Radius.md, padding: 14, marginTop: 8 },
   replyTxt: { fontFamily: Typography.regular, fontSize: 13.5, color: Colors.ink, lineHeight: 20 },
 });

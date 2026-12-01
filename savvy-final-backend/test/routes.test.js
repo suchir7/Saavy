@@ -19,6 +19,8 @@ let transactionImpl = async (callback) => callback({
 let detectIntentImpl = async () => ({ intent: 'general' });
 let parseRecipeImpl = async () => ({ ingredients: [] });
 let suggestMealsImpl = async () => ({ suggestions: [] });
+let generateAssistantReplyImpl = async () => ({ reply: 'How can I help?', reply_source: 'template' });
+let searchRestaurantsImpl = async () => [];
 let searchProductsImpl = async () => [];
 let searchDineoutImpl = async () => [];
 const db = {
@@ -31,15 +33,17 @@ mockModule('../src/middleware/auth', { authenticate: (req, res, next) => next() 
 mockModule('../src/utils/logger', { info() {}, warn() {}, error() {}, debug() {} });
 mockModule('../src/services/swiggy', {
   getOffers: async () => [],
-  searchRestaurants: async () => [],
+  searchRestaurants: (...args) => searchRestaurantsImpl(...args),
   searchProducts: (...args) => searchProductsImpl(...args),
   searchDineout: (...args) => searchDineoutImpl(...args),
   fetchFoodCoupons: async () => [],
+  MCP_AVAILABLE: false,
 });
 mockModule('../src/ai', {
   detectIntent: (...args) => detectIntentImpl(...args),
   parseRecipe: (...args) => parseRecipeImpl(...args),
   suggestMeals: (...args) => suggestMealsImpl(...args),
+  generateAssistantReply: (...args) => generateAssistantReplyImpl(...args),
   chat: async () => '',
   generateHealthNudge: async () => '',
   scoreAndRank: (results) => results,
@@ -280,8 +284,111 @@ test('AI intent never updates a session that is not owned by the requester', asy
   );
 
   assert.equal(res.statusCode, 200);
+  assert.equal(res.body.reply, 'How can I help?');
   assert.ok(calls.some(call => call.sql.startsWith('INSERT INTO ai_sessions') && call.params[1] === 'user-a'));
   assert.equal(calls.some(call => call.sql.startsWith('UPDATE ai_sessions')), false);
+});
+
+test('AI intent returns and persists its actual contextual assistant reply', async () => {
+  const savedReplies = [];
+  let classifierContext;
+  let replyContext;
+  detectIntentImpl = async (...args) => {
+    classifierContext = args;
+    return {
+      intent: 'order_food',
+      dish: 'dosa',
+      dietary: 'vegetarian',
+      budget_inr: 200,
+      keywords: ['dosa'],
+    };
+  };
+  generateAssistantReplyImpl = async context => {
+    replyContext = context;
+    return { reply: 'I found two vegetarian dosa options under your budget.', reply_source: 'ai' };
+  };
+  queryImpl = async (sql, params) => {
+    if (sql.startsWith('SELECT messages')) {
+      return [{ messages: [{ role: 'user', content: 'I want something vegetarian' }, { role: 'assistant', content: 'Would you like to order or cook?', intent: 'choose_food_mode' }] }];
+    }
+    if (sql.startsWith('SELECT dietary_preference')) return [{ dietary_preference: 'vegetarian', health_mode: true, city: 'Pune' }];
+    if (sql.startsWith('SELECT swiggy_access_token')) return [];
+    if (sql.startsWith('UPDATE ai_sessions')) savedReplies.push(JSON.parse(params[0]));
+    return [];
+  };
+
+  const res = response();
+  await handler(ai, '/intent', 'post')(
+    { body: { message: 'Order dosa under ₹200', session_id: 'session-1' }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.reply, 'I found two vegetarian dosa options under your budget.');
+  assert.equal(res.body.reply_source, 'ai');
+  assert.equal(classifierContext[2].dietary_preference, 'vegetarian');
+  assert.equal(classifierContext[1][1].intent, 'choose_food_mode');
+  assert.equal(replyContext.history[1].content, 'Would you like to order or cook?');
+  assert.equal(savedReplies[0].at(-1).content, res.body.reply);
+  assert.equal(savedReplies[0].at(-1).intent, 'order_food');
+
+  generateAssistantReplyImpl = async () => ({ reply: 'How can I help?', reply_source: 'template' });
+});
+
+test('general chat validates input and uses the contextual assistant reply', async () => {
+  let replyContext;
+  generateAssistantReplyImpl = async context => {
+    replyContext = context;
+    return { reply: 'You could try a quick vegetable pulao.', reply_source: 'ai' };
+  };
+  queryImpl = async sql => sql.startsWith('SELECT dietary_preference')
+    ? [{ dietary_preference: 'vegetarian', health_mode: true }]
+    : [];
+
+  const invalidRes = response();
+  await handler(ai, '/chat', 'post')(
+    { body: { message: '  ', history: [] }, user: { id: 'user-a' } },
+    invalidRes
+  );
+  assert.equal(invalidRes.statusCode, 400);
+
+  const res = response();
+  await handler(ai, '/chat', 'post')(
+    {
+      body: {
+        message: 'Suggest an easy dinner',
+        history: [{ role: 'assistant', content: 'Do you prefer vegetarian food?' }],
+      },
+      user: { id: 'user-a' },
+    },
+    res
+  );
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.reply, 'You could try a quick vegetable pulao.');
+  assert.equal(replyContext.userContext.health_mode, true);
+  assert.equal(replyContext.history[0].content, 'Do you prefer vegetarian food?');
+  generateAssistantReplyImpl = async () => ({ reply: 'How can I help?', reply_source: 'template' });
+});
+
+test('AI intent reports live Swiggy failures instead of returning a fake success', async () => {
+  detectIntentImpl = async () => ({ intent: 'order_food', dish: 'dosa' });
+  searchRestaurantsImpl = async () => {
+    const error = new Error('Swiggy service is temporarily unavailable');
+    error.code = 'SWIGGY_MCP_UNAVAILABLE';
+    throw error;
+  };
+  queryImpl = async () => [];
+
+  const res = response();
+  await handler(ai, '/intent', 'post')(
+    { body: { message: 'Order dosa' }, user: { id: 'user-a' } },
+    res
+  );
+
+  assert.equal(res.statusCode, 503);
+  assert.match(res.body.error, /Swiggy service is temporarily unavailable/);
+  searchRestaurantsImpl = async () => [];
 });
 
 test('recipe and undecided food intents do not search groceries before confirmation', async () => {
@@ -292,20 +399,37 @@ test('recipe and undecided food intents do not search groceries before confirmat
     instructions: ['Cook the masala, add paneer, and simmer.'],
   };
   let productSearches = 0;
-  detectIntentImpl = async () => ({ intent: 'recipe_cart', dish: 'paneer butter masala' });
-  parseRecipeImpl = async () => recipe;
+  let recipeRequest;
+  detectIntentImpl = async () => ({
+    intent: 'recipe_cart',
+    dish: 'paneer butter masala',
+    servings: 4,
+    dietary: 'vegetarian',
+    spice_level: 'spicy',
+  });
+  parseRecipeImpl = async (...args) => { recipeRequest = args; return recipe; };
   searchProductsImpl = async () => { productSearches += 1; return []; };
-  queryImpl = async () => [];
+  queryImpl = async sql => {
+    if (sql.startsWith('SELECT dietary_preference')) return [{ dietary_preference: 'vegetarian', health_mode: true }];
+    return [];
+  };
 
   const res = response();
   await handler(ai, '/intent', 'post')(
-    { body: { message: 'I am planning to make paneer butter masala' }, user: { id: 'user-a' } },
+    { body: { message: 'I am planning to make spicy paneer butter masala for 4' }, user: { id: 'user-a' } },
     res
   );
 
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body.recipe, recipe);
   assert.equal(productSearches, 0);
+  assert.equal(recipeRequest[1], 4);
+  assert.deepEqual(recipeRequest[2], {
+    dietaryPreference: 'vegetarian',
+    healthMode: true,
+    spiceLevel: 'spicy',
+    userRequest: 'I am planning to make spicy paneer butter masala for 4',
+  });
 
   detectIntentImpl = async () => ({ intent: 'choose_food_mode', dish: 'paneer butter masala' });
   const choiceRes = response();

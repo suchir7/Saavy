@@ -1,9 +1,8 @@
 /**
  * Savvy Global Store — Zustand
  * 
- * DEMO-READY: Every action works with beautiful mock data when 
- * the backend is unreachable. Real API calls are attempted first,
- * fallback data shown instantly on any error.
+ * Data screens may use fallback data when the backend is unreachable.
+ * Assistant results come from the backend and are labelled when they are samples.
  */
 
 import { create } from 'zustand';
@@ -45,56 +44,6 @@ const FALLBACK_SPLITS: SplitBill[] = [
   },
 ];
 
-// ─── Food results for AI chat demo ────────────────────────────────────────────
-const FOOD_POOLS: Record<string, FoodResult[]> = {
-  spicy: [
-    { id:'r1', name:'Spicy Schezwan Rice',    restaurant:'Wok Express',     price:139, rating:4.3, deliveryTime:22, emoji:'🌶️', valueScore:8.4, isBestValue:true,  cuisine:'Chinese'      },
-    { id:'r2', name:'Andhra Chicken Fry',     restaurant:'Behrouz',         price:149, rating:4.5, deliveryTime:30, emoji:'🍗', valueScore:7.9, isBestValue:false, cuisine:'Andhra'       },
-    { id:'r3', name:'Peri Peri Noodles',      restaurant:'Noodle Co',       price:129, rating:4.1, deliveryTime:18, emoji:'🍜', valueScore:7.3, isBestValue:false, cuisine:'Fusion'       },
-  ],
-  biryani: [
-    { id:'r1', name:'Hyderabadi Dum Biryani', restaurant:'Paradise',        price:189, rating:4.7, deliveryTime:35, emoji:'🍛', valueScore:9.1, isBestValue:true,  cuisine:'Hyderabadi'  },
-    { id:'r2', name:'Chicken Biryani',        restaurant:'Behrouz Biryani', price:199, rating:4.5, deliveryTime:28, emoji:'🍚', valueScore:8.2, isBestValue:false, cuisine:'Mughlai'      },
-    { id:'r3', name:'Veg Biryani',            restaurant:'Dum House',       price:149, rating:4.2, deliveryTime:25, emoji:'🥗', valueScore:7.6, isBestValue:false, cuisine:'South Indian' },
-  ],
-  healthy: [
-    { id:'r1', name:'Grilled Chicken Bowl',   restaurant:'EatFit',          price:179, rating:4.4, deliveryTime:25, emoji:'🥗', valueScore:8.1, isBestValue:true,  cuisine:'Healthy'      },
-    { id:'r2', name:'Quinoa Salad',           restaurant:'Salad Days',      price:149, rating:4.2, deliveryTime:20, emoji:'🥙', valueScore:7.8, isBestValue:false, cuisine:'Continental'  },
-    { id:'r3', name:'Multigrain Wrap',        restaurant:'Subway',          price:129, rating:4.0, deliveryTime:15, emoji:'🌯', valueScore:7.2, isBestValue:false, cuisine:'Continental'  },
-  ],
-  pizza: [
-    { id:'r1', name:'Margherita Pizza',       restaurant:'Domino\'s',       price:199, rating:4.1, deliveryTime:30, emoji:'🍕', valueScore:7.9, isBestValue:true,  cuisine:'Italian'      },
-    { id:'r2', name:'Pepperoni Pizza',        restaurant:'Pizza Hut',       price:249, rating:4.3, deliveryTime:35, emoji:'🍕', valueScore:7.4, isBestValue:false, cuisine:'Italian'      },
-    { id:'r3', name:'BBQ Chicken Pizza',      restaurant:'La Pino\'z',      price:179, rating:4.0, deliveryTime:25, emoji:'🍕', valueScore:7.2, isBestValue:false, cuisine:'Italian'      },
-  ],
-  default: [
-    { id:'r1', name:'Butter Chicken',         restaurant:'Punjabi Tadka',   price:189, rating:4.6, deliveryTime:28, emoji:'🍛', valueScore:8.8, isBestValue:true,  cuisine:'North Indian' },
-    { id:'r2', name:'Masala Dosa',            restaurant:'MTR',             price:99,  rating:4.5, deliveryTime:20, emoji:'🫓', valueScore:8.4, isBestValue:false, cuisine:'South Indian' },
-    { id:'r3', name:'Veg Hakka Noodles',      restaurant:'Mainland China',  price:159, rating:4.2, deliveryTime:25, emoji:'🍜', valueScore:7.5, isBestValue:false, cuisine:'Chinese'      },
-  ],
-};
-
-function getResultsForIntent(intent: any): FoodResult[] {
-  const spice   = intent?.spice_level ?? '';
-  const cuisine = (intent?.cuisine ?? '').toLowerCase();
-  const dish    = (intent?.dish ?? '').toLowerCase();
-  const keywords = (intent?.keywords ?? []).join(' ').toLowerCase();
-  const combined = cuisine + dish + keywords + spice;
-
-  let pool =
-    combined.includes('spicy') || spice === 'spicy'           ? FOOD_POOLS.spicy   :
-    combined.includes('biryani')                               ? FOOD_POOLS.biryani :
-    combined.includes('healthy') || combined.includes('veg')  ? FOOD_POOLS.healthy :
-    combined.includes('pizza')                                 ? FOOD_POOLS.pizza   :
-    FOOD_POOLS.default;
-
-  if (intent?.budget_inr) {
-    const filtered = pool.filter(r => r.price <= intent.budget_inr);
-    pool = filtered.length > 0 ? filtered : pool;
-  }
-  return pool;
-}
-
 // ─── Store types ──────────────────────────────────────────────────────────────
 interface SavvyStore {
   user: AuthService.AuthResponse['user'] | null;
@@ -130,7 +79,7 @@ interface SavvyStore {
   loadPantry: () => Promise<void>;
   removePantryItem: (id: string) => Promise<void>;
 
-  sendMessage: (content: string) => Promise<string | undefined>;
+  sendMessage: (content: string, inputMode?: 'text' | 'voice') => Promise<string | undefined>;
   clearChat: () => void;
 
   loadOffers: () => Promise<void>;
@@ -321,7 +270,7 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
 
   // ── AI Chat ───────────────────────────────────────────────────────────────
 
-  sendMessage: async (content) => {
+  sendMessage: async (content, inputMode = 'text') => {
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
       role: 'user',
@@ -362,14 +311,6 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
     const requestedFoodMode = pendingRecipe ? getFoodModeChoice(content) : null;
     if (pendingRecipe && requestedFoodMode === 'order') {
       requestContent = `I want to order ${getFoodChoiceDetails(content) || pendingRecipe.dish_name}.`;
-    } else if (pendingRecipe) {
-      requestContent = [
-        'The user has already chosen cooking and is continuing a recipe conversation.',
-        `They rejected the previous suggestion (${pendingRecipe.dish_name}).`,
-        `Their new request is: ${content}`,
-        'Suggest a different specific dish that follows their earlier dietary and health preferences.',
-        'Return a recipe intent and do not ask whether they want to order or cook.',
-      ].join(' ');
     }
     const pendingFoodChoice = get().pendingFoodChoice;
     if (pendingFoodChoice && isRecipeCancellation(content)) {
@@ -389,13 +330,18 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
     if (pendingFoodChoice) {
       const mode = pendingFoodChoice.mode || getFoodModeChoice(content);
       if (!mode) {
+        const updatedContext = `${pendingFoodChoice.context} ${content}`.trim();
         const assistantMsg: ChatMessage = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: `Would you like to order${pendingFoodChoice.dish ? ` ${pendingFoodChoice.dish}` : ' food'} or cook at home? Reply “Order” or “Cook”.`,
+          content: `Got it: ${content.trim()}. Would you like to ${pendingFoodChoice.dish ? `order ${pendingFoodChoice.dish}` : 'order food'} or cook at home? Reply “Order” or “Cook”.`,
           timestamp: new Date().toISOString(),
         };
-        set(s => ({ messages: [...s.messages, userMsg, assistantMsg], isChatLoading: false }));
+        set(s => ({
+          messages: [...s.messages, userMsg, assistantMsg],
+          pendingFoodChoice: { ...pendingFoodChoice, context: updatedContext },
+          isChatLoading: false,
+        }));
         return undefined;
       }
 
@@ -426,71 +372,44 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
 
     try {
       // Call real backend
-      const result: any = await AIService.detectIntent(requestContent, get().currentSessionId, 'text');
+      const result = await AIService.detectIntent(requestContent, get().currentSessionId, inputMode);
       set({ currentSessionId: result.session_id });
       const intent = result.intent;
 
-      let replyText = '';
+      let replyText = result.reply?.trim() || 'I couldn’t prepare a response. Please rephrase your request and try again.';
       let results: FoodResult[] | undefined;
       let nextPendingRecipe: AIService.RecipePreview | null = null;
       let nextPendingFoodChoice: { dish: string | null; mode: 'order' | 'cook' | null; context: string } | null = null;
 
       if (intent.intent === 'order_food' || intent.intent === 'dineout') {
-        const parts: string[] = [];
-        if (intent.budget_inr) parts.push(`within ₹${intent.budget_inr}`);
-        if (intent.cuisine)    parts.push(intent.cuisine);
-        if (intent.spice_level) parts.push(intent.spice_level);
-        replyText = `Got it! Here are the best picks${parts.length ? ` for ${parts.join(', ')}` : ''}, ranked by value score (rating × portion ÷ price):`;
-
-        const backendResults: FoodResult[] = Array.isArray(result.results) && result.results.length > 0
-          ? AIService.enrichWithEmoji(result.results).map((r: any) => ({
-              id: String(r.id || Math.random()),
+        const backendResults: FoodResult[] = Array.isArray(result.results)
+          ? AIService.enrichWithEmoji(result.results.filter((item: any) => typeof item?.name === 'string' && item.name.trim()).slice(0, 3)).map((r: any, index) => ({
+              id: String(r.id || `restaurant-${index}-${r.name}`),
               name: r.name,
-              restaurant: r.place_name || r.name,
-              price: Number(r.price || 0),
-              rating: Number(r.rating || 4.2),
-              deliveryTime: Number(r.delivery_time_mins || 25),
+              restaurant: r.place_name && r.place_name !== r.name ? r.place_name : '',
+              price: Number.isFinite(Number(r.price)) && Number(r.price) > 0 ? Number(r.price) : null,
+              rating: typeof r.rating === 'number' && Number.isFinite(r.rating) ? r.rating : undefined,
+              deliveryTime: intent.intent === 'dineout'
+                ? undefined
+                : typeof r.delivery_time_mins === 'number' && Number.isFinite(r.delivery_time_mins) ? r.delivery_time_mins : undefined,
               emoji: r.emoji || '🍽️',
-              valueScore: Number(r.value_score || 8.0),
+              valueScore: typeof r.value_score === 'number' && Number.isFinite(r.value_score) ? r.value_score : undefined,
+              distanceKm: typeof r.distance_km === 'number' && Number.isFinite(r.distance_km) ? r.distance_km : null,
+              locality: r.locality || null,
               isBestValue: Boolean(r.isBestValue),
               cuisine: r.cuisine || 'Indian',
             }))
           : [];
-        results = backendResults.length > 0 ? backendResults : getResultsForIntent(intent);
-
-      } else if (intent.intent === 'order_grocery') {
-        const itemsList = Array.isArray(result.results) && result.results.length > 0
-          ? result.results.slice(0, 3).map((p: any) => `${p.name} (₹${p.price})`).join(', ')
-          : null;
-        replyText = itemsList
-          ? `🛒 Found on Instamart: ${itemsList}. Ready to add to your cart!`
-          : `🛒 Searching Instamart for "${intent.keywords?.join(', ') ?? content}". Adding the best matches to your cart...`;
+        results = backendResults;
 
       } else if (intent.intent === 'recipe_cart') {
         if (result.recipe?.ingredients?.length) {
           nextPendingRecipe = result.recipe;
-          replyText = formatRecipePreview(result.recipe);
-        } else {
-          replyText = `I couldn't prepare a recipe preview for ${intent.dish || content}. Please try the dish name again.`;
+          replyText = `${replyText}\n\n${formatRecipePreview(result.recipe)}`;
         }
 
       } else if (intent.intent === 'choose_food_mode') {
         nextPendingFoodChoice = { dish: intent.dish || null, mode: null, context: content };
-        replyText = `Would you like to ${intent.dish ? `order ${intent.dish}` : 'order food'} or cook at home? Reply “Order” or “Cook”.`;
-
-      } else if (intent.intent === 'check_offers') {
-        const topOffer = Array.isArray(result.coupons) && result.coupons[0]
-          ? `${result.coupons[0].title} (${result.coupons[0].coupon_code})`
-          : '40% off at Wok Express with PhonePe UPI';
-        replyText = `🏷️ Top offer right now: ${topOffer}. Check the Offers tab to auto-match with your payment method!`;
-
-      } else {
-        // General — use chat
-        try {
-          replyText = await AIService.chat(content, get().messages.slice(-6).map(m => ({ role: m.role, content: m.content })));
-        } catch {
-          replyText = "I'm here to help with food orders, grocery runs, and recipes. What would you like?";
-        }
       }
 
       const assistantMsg: ChatMessage = {
@@ -498,6 +417,8 @@ export const useSavvyStore = create<SavvyStore>((set, get) => ({
         role: 'assistant',
         content: replyText,
         results,
+        intent: intent.intent,
+        source: result.source,
         timestamp: new Date().toISOString(),
       };
       set(s => ({

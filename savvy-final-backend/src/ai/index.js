@@ -25,9 +25,9 @@ const getGoogleKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_
 // ─── System Prompts ───────────────────────────────────────────────────────────
 
 const ORDER_SYSTEM_PROMPT = `
-You are Savvy, an AI food and grocery assistant embedded inside the Swiggy app.
-Your users are Indian students and young adults aged 18-26, mostly ordering from Hyderabad.
-You are conversational, brief, and always focused on helping the user order or discover food.
+You are Savvy, a food, cooking, grocery, offers, and Dineout assistant for users in India.
+Understand natural English and Hinglish, typos, short replies, and follow-up messages.
+Use recent conversation and the user's saved preferences. Never assume a city or dietary preference.
 
 When the user sends a message, extract a structured JSON intent. Always respond ONLY with valid JSON.
 No markdown, no explanation, just raw JSON.
@@ -36,6 +36,10 @@ Intent schema:
 {
   "intent": "order_food" | "order_grocery" | "recipe_cart" | "choose_food_mode" | "check_offers" | "dineout" | "health_query" | "general",
   "budget_inr": number | null,
+  "servings": number | null,
+  "location": string | null,
+  "min_rating": number | null,
+  "max_distance_km": number | null,
   "cuisine": string | null,
   "dish": string | null,
   "keywords": string[],
@@ -46,7 +50,8 @@ Intent schema:
 }
 
 If the user says they want to eat, are hungry, or are craving something but does not clearly say whether to order or cook, use "choose_food_mode". Do not search restaurants or generate a recipe yet. If they explicitly choose ordering or cooking, route directly to that intent.
-In an ongoing cooking conversation, keep follow-up preferences and requests for another dish in "recipe_cart". If the user rejects a suggestion and asks for something different, choose a new specific dish, preserve their dietary and health constraints from history, and never ask whether to order or cook again.
+Classify groceries as "order_grocery" even when the user says "order" or "get me". In an ongoing cooking conversation, keep follow-up preferences and requests for another dish in "recipe_cart". If the user rejects a suggestion, preserve dietary and health constraints from history and never ask whether to order or cook again.
+Use "general" for greetings, unclear requests, or messages outside the supported food tasks. Do not invent a dish or assume the user wants delivery.
 
 Examples:
 - "Order something spicy, budget ₹150" -> intent: order_food, budget_inr: 150, spice_level: spicy
@@ -81,7 +86,7 @@ Schema:
 Use standard Indian kitchen quantities. Default servings: 2.
 Use units: g, kg, ml, L, tsp, tbsp, pcs, cups.
 Include no more than 15 common ingredients and provide 3-6 concise, ordered cooking steps.
-Keep every field concise. Do not include markdown, comments, or text outside the JSON object.
+Scale ingredient quantities to the requested servings. Respect the supplied dietary preference, health mode, spice level, and the user's exact request. Never silently include meat in a vegetarian recipe or dairy/eggs in a vegan recipe. Keep every field concise. Do not include markdown, comments, or text outside the JSON object.
 `.trim();
 
 const RECIPE_RESPONSE_SCHEMA = {
@@ -145,9 +150,11 @@ Be encouraging, not preachy. Respond in plain text only.
 `.trim();
 
 const CHAT_SYSTEM_PROMPT = `
-You are Savvy, a friendly food assistant for Swiggy. Be brief and helpful.
-Always respond in 1-2 sentences max. If the user wants to order food or groceries,
-ask for their budget and preference if not already provided.
+You are Savvy, a warm and practical food assistant for users in India.
+Reply naturally in the user's language, including simple Hinglish when appropriate.
+Use the supplied verified results only. Never invent prices, availability, discounts, ingredients, or actions.
+Never claim that anything was added to a cart, ordered, or booked unless the supplied outcome explicitly confirms it.
+If there are no results, say so plainly and ask one useful follow-up. Be concise and avoid generic filler.
 `.trim();
 
 // ─── Provider Helpers ─────────────────────────────────────────────────────────
@@ -161,7 +168,7 @@ function extractJson(raw) {
   return JSON.parse(cleaned);
 }
 
-async function callGroq({ model, system, messages, maxTokens = 800, jsonMode = false }) {
+async function callGroq({ model, system, messages, maxTokens = 800, jsonMode = false, timeoutMs = 12000 }) {
   const apiKey = getGroqKey();
   if (!apiKey) throw new Error('GROQ_API_KEY not configured');
 
@@ -179,7 +186,7 @@ async function callGroq({ model, system, messages, maxTokens = 800, jsonMode = f
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    timeout: 12000,
+    timeout: timeoutMs,
   });
 
   const choice = res.data?.choices?.[0];
@@ -189,7 +196,7 @@ async function callGroq({ model, system, messages, maxTokens = 800, jsonMode = f
   return text;
 }
 
-async function callGemini({ model = GEMINI_MODEL, system, messages, maxTokens = 800, jsonMode = false, responseSchema }) {
+async function callGemini({ model = GEMINI_MODEL, system, messages, maxTokens = 800, jsonMode = false, responseSchema, timeoutMs = 12000 }) {
   const apiKey = getGoogleKey();
   if (!apiKey) throw new Error('GOOGLE_API_KEY not configured');
 
@@ -223,7 +230,7 @@ async function callGemini({ model = GEMINI_MODEL, system, messages, maxTokens = 
       'Content-Type': 'application/json',
       'x-goog-api-key': apiKey,
     },
-    timeout: 12000,
+    timeout: timeoutMs,
   });
 
   const candidate = res.data?.candidates?.[0];
@@ -255,27 +262,53 @@ async function runWithFallback(providers, label) {
 
 // ─── Deterministic Local Fallbacks ────────────────────────────────────────────
 
-function fallbackIntent(userMessage) {
+const NON_VEGETARIAN_REQUEST_PATTERN = /\b(?:non[- ]?veg(?:etarian)?|chicken|mutton|lamb|fish|seafood|prawns?|shrimp|beef|pork|eggs?)\b/i;
+
+function fallbackIntent(userMessage, sessionHistory = [], userContext = {}) {
   const text = userMessage.toLowerCase();
+  const explicitlyNonVegetarian = NON_VEGETARIAN_REQUEST_PATTERN.test(text);
   const normalizedText = text
     .replace(/\bpanner\b/g, 'paneer')
     .replace(/\bmasal\b/g, 'masala');
   const budgetMatch = text.match(/(?:₹|rs\.?|inr|budget|under)\s*(\d{2,4})/i) || text.match(/\b(\d{3,4})\b/);
   const budget_inr = budgetMatch ? parseInt(budgetMatch[1], 10) : null;
+  const servingsMatch = text.match(/\b(?:for|serves?|servings?)\s*(\d{1,2})\b/i);
+  const servings = servingsMatch ? Math.min(20, Math.max(1, parseInt(servingsMatch[1], 10))) : null;
+  const ratingMatch = text.match(/\b(\d(?:\.\d)?)\s*(?:\+?\s*stars?|rating)\b/i);
+  const distanceMatch = text.match(/\b(?:within|under|less than)\s*(\d{1,2})\s*km\b/i);
+  const recentAssistantMessages = sessionHistory
+    .filter(message => message.role === 'assistant')
+    .slice(-4);
+  const recentAssistantText = recentAssistantMessages
+    .map(message => typeof message.content === 'string' ? message.content : '')
+    .join(' ')
+    .toLowerCase();
+  const isCookingFollowUp = recentAssistantMessages.some(message => message.intent === 'recipe_cart')
+    || /\b(recipe|ingredients|cook|cooking)\b/.test(recentAssistantText);
+  const isGrocery = /\b(instamart|grocery|groceries|milk|eggs?|atta|dal|rice|onions?|tomatoes?|bread|flour|oil)\b/.test(text);
+  const asksToCook = /\b(cook|cooking|recipe|make|making|prepare|preparing|ingredients?)\b/.test(normalizedText);
+  const asksToOrder = /\b(order|ordering|deliver|delivery|restaurant|buy|purchase|find|show|search)\b/.test(text);
+  const asksToEat = /\b(i want|i wanna|want to eat|would like|feel like|craving|hungry|in the mood|suggest|recommend)\b/.test(text);
 
-  let intent = 'order_food';
-  if (/(dineout|dine\s*out|table|restaurant\s*near)/.test(text)) intent = 'dineout';
-  else if (/(cook|cooking|recipe|make|making|prepare|preparing|ingredient)/.test(normalizedText)) intent = 'recipe_cart';
-  else if (/\b(order|ordering|deliver|delivery|restaurant|buy|purchase|instamart)\b/.test(text)) intent = 'order_food';
-  else if (/\b(i want|i wanna|want to eat|would like|feel like|craving|hungry|in the mood)\b/.test(text)) intent = 'choose_food_mode';
-  else if (/(coupon|offer|deal|discount|promo)/.test(text)) intent = 'check_offers';
-  else if (/(instamart|grocery|milk|eggs|atta|dal|rice|onion|tomato|bread)/.test(text)) intent = 'order_grocery';
+  let intent = 'general';
+  if (/(coupon|offer|deal|discount|promo)/.test(text)) intent = 'check_offers';
+  else if (/(dineout|dine\s*out|table|restaurant\s*near)/.test(text)) intent = 'dineout';
+  else if (asksToCook || (isCookingFollowUp && !asksToOrder)) intent = 'recipe_cart';
+  else if (isGrocery) intent = 'order_grocery';
+  else if (asksToOrder || budget_inr) intent = 'order_food';
+  else if (asksToEat) intent = 'choose_food_mode';
+  else if (isCookingFollowUp) intent = 'recipe_cart';
 
-  const dietary = /vegan/.test(text) ? 'vegan'
+  const requestedDietary = /vegan/.test(text) ? 'vegan'
     : /\bveg\b|vegetarian|paneer/.test(text) ? 'vegetarian'
     : /protein/.test(text) ? 'high_protein'
     : /healthy|low\s*oil/.test(text) ? 'low_oil'
     : null;
+  const dietary = explicitlyNonVegetarian ? null : requestedDietary || (
+    ['vegetarian', 'vegan', 'high_protein', 'low_oil'].includes(userContext.dietary_preference)
+      ? userContext.dietary_preference
+      : null
+  );
 
   const spice_level = /spicy|schezwan|andhra/.test(text) ? 'spicy'
     : /mild/.test(text) ? 'mild'
@@ -283,11 +316,18 @@ function fallbackIntent(userMessage) {
 
   const knownDishes = ['paneer butter masala', 'dal makhani', 'butter chicken', 'paneer tikka', 'biryani', 'pizza', 'dosa', 'noodles', 'burger', 'paneer'];
   const dish = knownDishes.find((d) => normalizedText.includes(d)) || null;
-  const keywords = text.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2).slice(0, 5);
+  const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'please', 'want', 'would', 'like', 'order', 'cook', 'make', 'today', 'tonight']);
+  const keywords = text.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
+    .filter((word) => word.length > 2 && !stopWords.has(word))
+    .slice(0, 8);
 
   return {
     intent,
     budget_inr,
+    servings,
+    location: null,
+    min_rating: ratingMatch ? Math.min(5, Math.max(0, Number(ratingMatch[1]))) : null,
+    max_distance_km: distanceMatch ? Math.min(100, Math.max(1, Number(distanceMatch[1]))) : null,
     cuisine: dish === 'biryani' ? 'Biryani' : dish === 'dosa' ? 'South Indian' : null,
     dish,
     keywords,
@@ -298,37 +338,95 @@ function fallbackIntent(userMessage) {
   };
 }
 
+function normalizeIntent(parsed, fallback, userMessage) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Intent response must be a JSON object');
+  }
+  const allowedIntents = new Set([
+    'order_food', 'order_grocery', 'recipe_cart', 'choose_food_mode',
+    'check_offers', 'dineout', 'health_query', 'general',
+  ]);
+  const preferenceLockedIntents = new Set([
+    'order_grocery', 'recipe_cart', 'choose_food_mode', 'check_offers', 'dineout',
+  ]);
+  const dietaryOptions = new Set(['none', 'vegetarian', 'vegan', 'high_protein', 'low_oil']);
+  const spiceOptions = new Set(['mild', 'medium', 'spicy']);
+  const intent = preferenceLockedIntents.has(fallback.intent)
+    ? fallback.intent
+    : allowedIntents.has(parsed.intent) ? parsed.intent : fallback.intent;
+  const parsedDietary = dietaryOptions.has(parsed.dietary) ? parsed.dietary : null;
+  const keywords = Array.isArray(parsed.keywords)
+    ? parsed.keywords.filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean).slice(0, 8)
+    : fallback.keywords;
+
+  return {
+    intent,
+    budget_inr: typeof parsed.budget_inr === 'number' && Number.isFinite(parsed.budget_inr) && parsed.budget_inr > 0
+      ? Math.min(parsed.budget_inr, 100000)
+      : fallback.budget_inr,
+    servings: typeof parsed.servings === 'number' && Number.isInteger(parsed.servings) && parsed.servings >= 1 && parsed.servings <= 20
+      ? parsed.servings
+      : fallback.servings,
+    location: typeof parsed.location === 'string' && parsed.location.trim()
+      ? parsed.location.trim().slice(0, 100)
+      : fallback.location,
+    min_rating: typeof parsed.min_rating === 'number' && Number.isFinite(parsed.min_rating) && parsed.min_rating >= 0 && parsed.min_rating <= 5
+      ? parsed.min_rating
+      : fallback.min_rating,
+    max_distance_km: typeof parsed.max_distance_km === 'number' && Number.isFinite(parsed.max_distance_km) && parsed.max_distance_km > 0 && parsed.max_distance_km <= 100
+      ? parsed.max_distance_km
+      : fallback.max_distance_km,
+    cuisine: typeof parsed.cuisine === 'string' && parsed.cuisine.trim()
+      ? parsed.cuisine.trim().slice(0, 80)
+      : fallback.cuisine,
+    dish: typeof parsed.dish === 'string' && parsed.dish.trim()
+      ? parsed.dish.trim().slice(0, 120)
+      : fallback.dish,
+    keywords: keywords.length ? keywords : fallback.keywords,
+    dietary: NON_VEGETARIAN_REQUEST_PATTERN.test(userMessage)
+      ? null
+      : parsedDietary && parsedDietary !== 'none' ? parsedDietary : fallback.dietary,
+    spice_level: spiceOptions.has(parsed.spice_level) ? parsed.spice_level : fallback.spice_level,
+    urgency: ['now', 'later'].includes(parsed.urgency) ? parsed.urgency : fallback.urgency,
+    raw_query: userMessage,
+  };
+}
+
 // ─── Intent Detection ─────────────────────────────────────────────────────────
 
-async function detectIntent(userMessage, sessionHistory = []) {
+async function detectIntent(userMessage, sessionHistory = [], userContext = {}) {
   const messages = [
     ...sessionHistory.slice(-6).map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      content: [
+        typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        m.intent ? `[Previous intent: ${m.intent}]` : '',
+      ].filter(Boolean).join('\n'),
     })),
     { role: 'user', content: userMessage },
   ];
 
+  const fallback = fallbackIntent(userMessage, sessionHistory, userContext);
+  const profileContext = [
+    `Saved dietary preference: ${userContext.dietary_preference || 'none'}.`,
+    `Health mode: ${userContext.health_mode ? 'on' : 'off'}.`,
+  ].join(' ');
+  const system = `${ORDER_SYSTEM_PROMPT}\n\nUse these saved preferences only when the user has not said otherwise: ${profileContext}`;
+
   try {
     const raw = await runWithFallback(
       [
-        { name: `groq:${GROQ_FAST_MODEL}`,    fn: () => callGroq({ model: GROQ_FAST_MODEL, system: ORDER_SYSTEM_PROMPT, messages, maxTokens: 700, jsonMode: true }) },
-        { name: `groq:${GROQ_PRIMARY_MODEL}`, fn: () => callGroq({ model: GROQ_PRIMARY_MODEL, system: ORDER_SYSTEM_PROMPT, messages, maxTokens: 700, jsonMode: true }) },
-        { name: `gemini:${GEMINI_LITE_MODEL}`,fn: () => callGemini({ model: GEMINI_LITE_MODEL, system: ORDER_SYSTEM_PROMPT, messages, maxTokens: 700, jsonMode: true }) },
-        { name: `gemini:${GEMINI_MODEL}`,     fn: () => callGemini({ model: GEMINI_MODEL, system: ORDER_SYSTEM_PROMPT, messages, maxTokens: 700, jsonMode: true }) },
+        { name: `groq:${GROQ_FAST_MODEL}`,    fn: () => callGroq({ model: GROQ_FAST_MODEL, system, messages, maxTokens: 700, jsonMode: true }) },
+        { name: `groq:${GROQ_PRIMARY_MODEL}`, fn: () => callGroq({ model: GROQ_PRIMARY_MODEL, system, messages, maxTokens: 700, jsonMode: true }) },
+        { name: `gemini:${GEMINI_LITE_MODEL}`,fn: () => callGemini({ model: GEMINI_LITE_MODEL, system, messages, maxTokens: 700, jsonMode: true }) },
+        { name: `gemini:${GEMINI_MODEL}`,     fn: () => callGemini({ model: GEMINI_MODEL, system, messages, maxTokens: 700, jsonMode: true }) },
       ],
       'detectIntent'
     );
-    const fallback = fallbackIntent(userMessage);
-    const parsed = extractJson(raw);
-    const resolved = { ...fallback, ...parsed, raw_query: userMessage };
-    if (fallback.intent === 'choose_food_mode' || fallback.intent === 'recipe_cart') {
-      resolved.intent = fallback.intent;
-    }
-    return resolved;
+    return normalizeIntent(extractJson(raw), fallback, userMessage);
   } catch (err) {
     logger.warn('detectIntent using local fallback:', err.message);
-    return fallbackIntent(userMessage);
+    return fallback;
   }
 }
 
@@ -371,8 +469,18 @@ function validateRecipe(raw, dishName, servings, provider) {
   };
 }
 
-async function parseRecipe(dishName, servings = 2) {
-  const messages = [{ role: 'user', content: `Parse recipe for: ${dishName}, servings: ${servings}` }];
+async function parseRecipe(dishName, servings = 2, preferences = {}) {
+  const messages = [{
+    role: 'user',
+    content: JSON.stringify({
+      dish_name: dishName,
+      servings,
+      dietary_preference: preferences.dietaryPreference || 'none',
+      health_mode: Boolean(preferences.healthMode),
+      spice_level: preferences.spiceLevel || null,
+      user_request: preferences.userRequest || dishName,
+    }),
+  }];
   const withRecipe = (provider, request) => async () =>
     validateRecipe(await request(), dishName, servings, provider);
 
@@ -557,6 +665,120 @@ function buildReasoning(item, rating, valueScore, intent) {
   return parts.length ? parts.join(', ') : 'good value for money';
 }
 
+function fallbackAssistantReply({ userMessage, intent, results = [], recipe, coupons = [], source }) {
+  const dish = intent.dish || 'that dish';
+  const querySummary = userMessage.trim().slice(0, 80);
+  const names = results.slice(0, 3).map(item => {
+    const name = item.name || item.place_name || item.item_name || 'Item';
+    const price = Number(item.price);
+    return Number.isFinite(price) && price > 0 ? `${name} (₹${price})` : name;
+  });
+  const sourceNote = source === 'mock'
+    ? ' These are sample results, not live availability.'
+    : '';
+
+  if (intent.intent === 'recipe_cart') {
+    const recipeName = recipe?.dish_name || dish;
+    return `I’ve prepared a ${recipe?.servings || 2}-serving ${recipeName} recipe. Review the ingredients and steps below; nothing will be added to a cart until you confirm.`;
+  }
+  if (intent.intent === 'choose_food_mode') {
+    return `Would you like to order ${intent.dish || 'food'}, or cook at home?`;
+  }
+  if (intent.intent === 'order_food' || intent.intent === 'dineout') {
+    if (!names.length) return `I couldn't find matching ${intent.intent === 'dineout' ? 'places' : 'food'} for “${querySummary}”. Try a different dish, area, or budget.`;
+    return `I found ${names.join(', ')}.${sourceNote} Want me to narrow these by price, rating, or cuisine?`;
+  }
+  if (intent.intent === 'order_grocery') {
+    if (!names.length) return `I couldn't find matching grocery items for “${querySummary}”. Try another item name.`;
+    return `I found ${names.join(', ')}.${sourceNote} I haven’t added anything to your cart.`;
+  }
+  if (intent.intent === 'check_offers') {
+    const offerNames = coupons.slice(0, 2).map(offer =>
+      [offer.title, offer.coupon_code].filter(Boolean).join(' — ')
+    ).filter(Boolean);
+    return offerNames.length
+      ? `I found these available offers: ${offerNames.join('; ')}.${sourceNote}`
+      : 'I couldn’t find any current offers for that request. Try checking again later or tell me which restaurant you have in mind.';
+  }
+  if (intent.intent === 'health_query') {
+    return 'I can help with general food and meal ideas, but I can’t provide medical advice. What dietary goal or ingredient should I consider?';
+  }
+  return 'I can help you choose something to cook or order, find groceries or offers, and discover Dineout places. What are you looking for?';
+}
+
+async function generateAssistantReply({
+  userMessage,
+  intent,
+  results = [],
+  recipe = null,
+  coupons = [],
+  source = 'mock',
+  history = [],
+  userContext = {},
+}) {
+  const safeResults = Array.isArray(results) ? results.slice(0, 5).map(item => ({
+    name: item.name || item.place_name || item.item_name || '',
+    price: item.price != null && Number.isFinite(Number(item.price)) ? Number(item.price) : null,
+    rating: item.rating != null && Number.isFinite(Number(item.rating)) ? Number(item.rating) : null,
+    cuisine: item.cuisine || '',
+    delivery_time_mins: Number.isFinite(Number(item.delivery_time_mins)) ? Number(item.delivery_time_mins) : null,
+  })) : [];
+  const safeCoupons = Array.isArray(coupons) ? coupons.slice(0, 3).map(offer => ({
+    title: offer.title || '',
+    coupon_code: offer.coupon_code || '',
+    description: offer.description || '',
+    min_order: offer.min_order != null && Number.isFinite(Number(offer.min_order)) ? Number(offer.min_order) : null,
+  })) : [];
+  const context = {
+    user_message: userMessage,
+    intent: {
+      type: intent.intent,
+      dish: intent.dish || null,
+      budget_inr: intent.budget_inr || null,
+      dietary: intent.dietary || userContext.dietary_preference || null,
+      spice_level: intent.spice_level || null,
+    },
+    verified_source: source,
+    verified_results: safeResults,
+    verified_recipe: recipe ? {
+      dish_name: recipe.dish_name,
+      servings: recipe.servings,
+      ingredients: recipe.ingredients?.map(item => item.name),
+    } : null,
+    verified_offers: safeCoupons,
+    saved_preferences: {
+      dietary_preference: userContext.dietary_preference || 'none',
+      health_mode: Boolean(userContext.health_mode),
+    },
+    recent_conversation: history.slice(-6).map(message => ({
+      role: message.role,
+      content: typeof message.content === 'string' ? message.content : '',
+    })),
+  };
+  const messages = [{ role: 'user', content: JSON.stringify(context) }];
+  const fallback = fallbackAssistantReply({ userMessage, intent, results: safeResults, recipe, coupons: safeCoupons, source });
+
+  try {
+    const raw = await runWithFallback(
+      [
+        { name: `groq:${GROQ_FAST_MODEL}`, fn: () => callGroq({
+          model: GROQ_FAST_MODEL, system: CHAT_SYSTEM_PROMPT, messages, maxTokens: 260, timeoutMs: 8000,
+        }) },
+        { name: `gemini:${GEMINI_MODEL}`, fn: () => callGemini({
+          model: GEMINI_MODEL, system: CHAT_SYSTEM_PROMPT, messages, maxTokens: 260, timeoutMs: 8000,
+        }) },
+      ],
+      'generateAssistantReply'
+    );
+    const reply = raw.trim().replace(/^```(?:text)?\s*/i, '').replace(/\s*```$/, '').trim();
+    if (!reply || reply.length > 600) throw new Error('Assistant reply was empty or too long');
+    return { reply, reply_source: 'ai' };
+  } catch (err) {
+    logger.warn(`[AI] Using verified-context reply template: ${err.message}`);
+    return { reply: fallback, reply_source: 'template' };
+  }
+}
+
 // ─── Health Nudge ─────────────────────────────────────────────────────────────
 
 async function generateHealthNudge(streak, pantryItems = []) {
@@ -672,6 +894,8 @@ async function transcribeAudio(audioBase64, mimeType = 'audio/m4a') {
 
 module.exports = {
   detectIntent,
+  generateAssistantReply,
+  fallbackAssistantReply,
   parseRecipe,
   suggestMeals,
   scoreAndRank,

@@ -8,7 +8,14 @@
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { authenticate } = require('../middleware/auth');
-const { detectIntent, parseRecipe, chat, generateHealthNudge, scoreAndRank, transcribeAudio } = require('../ai');
+const {
+  detectIntent,
+  parseRecipe,
+  generateAssistantReply,
+  generateHealthNudge,
+  scoreAndRank,
+  transcribeAudio,
+} = require('../ai');
 const { query } = require('../models/db');
 const swiggy = require('../services/swiggy');
 const logger = require('../utils/logger');
@@ -45,13 +52,25 @@ router.post('/intent', async (req, res) => {
       const rows = await query(`SELECT messages FROM ai_sessions WHERE id = ? AND user_id = ?`, [session_id, userId]);
       if (rows[0]) {
         sessionId = session_id;
-        history = typeof rows[0].messages === 'string'
-          ? JSON.parse(rows[0].messages || '[]')
-          : (rows[0].messages || []);
+        try {
+          const parsedHistory = typeof rows[0].messages === 'string'
+            ? JSON.parse(rows[0].messages || '[]')
+            : rows[0].messages;
+          history = Array.isArray(parsedHistory)
+            ? parsedHistory.filter(turn => ['user', 'assistant'].includes(turn?.role) && turn.content !== undefined)
+            : [];
+        } catch (historyError) {
+          logger.warn(`Ignoring invalid AI session history for ${sessionId}: ${historyError.message}`);
+        }
       }
     }
 
-    const intent = await detectIntent(message.trim(), history);
+    const profiles = await query(
+      `SELECT dietary_preference, health_mode, city FROM users WHERE id = ?`,
+      [userId]
+    );
+    const userContext = profiles[0] || {};
+    const intent = await detectIntent(message.trim(), history, userContext);
 
     // ── Act on intent: call real Swiggy MCP ──────────────────────────────────
     const userToken = await getSwiggyToken(userId);
@@ -73,19 +92,45 @@ router.post('/intent', async (req, res) => {
 
     } else if (intent.intent === 'dineout') {
       const searchQuery = intent.cuisine || intent.dish || intent.keywords?.join(' ') || '';
-      swiggyResults = await swiggy.searchDineout({ query: searchQuery }, userToken);
+      swiggyResults = await swiggy.searchDineout({
+        query: searchQuery,
+        location: intent.location || userContext.city || undefined,
+        budget: intent.budget_inr || undefined,
+        minRating: intent.min_rating || 0,
+        maxDistanceKm: intent.max_distance_km || undefined,
+      }, userToken);
 
     } else if (intent.intent === 'recipe_cart') {
       const dish = intent.dish || intent.cuisine || intent.keywords?.join(' ') || message;
-      recipe = await parseRecipe(dish, 2);
+      recipe = await parseRecipe(dish, intent.servings || 2, {
+        dietaryPreference: intent.dietary || userContext.dietary_preference,
+        healthMode: userContext.health_mode,
+        spiceLevel: intent.spice_level,
+        userRequest: message.trim(),
+      });
 
     } else if (intent.intent === 'check_offers') {
       coupons = await swiggy.fetchFoodCoupons({}, userToken);
     }
 
-    // Update history
+    const source = swiggy.MCP_AVAILABLE && userToken ? 'swiggy' : 'mock';
+    const assistantResponse = await generateAssistantReply({
+      userMessage: message.trim(),
+      intent,
+      results: swiggyResults || [],
+      recipe,
+      coupons,
+      source,
+      history,
+      userContext,
+    });
+
     history.push({ role: 'user', content: message.trim() });
-    history.push({ role: 'assistant', content: JSON.stringify(intent) });
+    history.push({
+      role: 'assistant',
+      content: assistantResponse.reply,
+      intent: intent.intent,
+    });
 
     // Persist session
     if (!sessionId) {
@@ -109,13 +154,19 @@ router.post('/intent', async (req, res) => {
       results: swiggyResults,
       recipe: recipe || undefined,
       coupons: coupons.length ? coupons : undefined,
-      source: userToken ? 'swiggy' : 'mock',
+      reply: assistantResponse.reply,
+      reply_source: assistantResponse.reply_source,
+      source,
     });
   } catch (err) {
     logger.error('Intent route error:', err.message);
-    const status = err.code === 'AI_PROVIDER_UNAVAILABLE' ? 503 : 500;
+    const status = ['AI_PROVIDER_UNAVAILABLE', 'SWIGGY_MCP_UNAVAILABLE', 'SWIGGY_TOKEN_EXPIRED'].includes(err.code) ? 503 : 500;
     res.status(status).json({
-      error: status === 503 ? err.message : 'Failed to process your request',
+      error: err.code === 'SWIGGY_TOKEN_EXPIRED'
+        ? 'Your Swiggy session expired. Reconnect Swiggy and try again.'
+        : status === 503
+          ? err.message
+          : 'Failed to process your request',
     });
   }
 });
@@ -124,10 +175,27 @@ router.post('/intent', async (req, res) => {
 router.post('/chat', async (req, res) => {
   try {
     const { message, history = [] } = req.body;
-    if (!message) return res.status(400).json({ error: 'message is required' });
-    const reply = await chat(message, history);
-    res.json({ reply });
+    if (typeof message !== 'string' || !message.trim() || message.length > 2000) {
+      return res.status(400).json({ error: 'message must be a non-empty string of at most 2000 characters' });
+    }
+    if (!Array.isArray(history) || history.length > 20 || history.some(turn =>
+      !turn || !['user', 'assistant'].includes(turn.role) || typeof turn.content !== 'string' || turn.content.length > 2000
+    )) {
+      return res.status(400).json({ error: 'history must contain up to 20 valid conversation messages' });
+    }
+    const profiles = await query(
+      `SELECT dietary_preference, health_mode FROM users WHERE id = ?`,
+      [req.user.id]
+    );
+    const response = await generateAssistantReply({
+      userMessage: message.trim(),
+      intent: { intent: 'general' },
+      history,
+      userContext: profiles[0] || {},
+    });
+    res.json(response);
   } catch (err) {
+    logger.error('Chat route error:', err.message);
     res.status(500).json({ error: 'Chat failed' });
   }
 });

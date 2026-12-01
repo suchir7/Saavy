@@ -1,15 +1,24 @@
 /**
  * AI Service
- * Wraps /api/v1/ai/* — real Claude-powered intent + chat endpoints.
+ * Wraps the backend's multi-provider AI conversation endpoints.
  */
 
 import api from './api';
 
 export interface IntentResult {
   session_id: string;
+  reply: string;
+  reply_source: 'ai' | 'template';
+  source: 'swiggy' | 'mock';
+  results?: FoodItem[];
+  coupons?: { title?: string; coupon_code?: string }[];
   intent: {
     intent: string;
     budget_inr: number | null;
+    servings: number | null;
+    location: string | null;
+    min_rating: number | null;
+    max_distance_km: number | null;
     cuisine: string | null;
     dish: string | null;
     keywords: string[];

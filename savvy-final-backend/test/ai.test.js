@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const { detectIntent, parseRecipe, suggestMeals } = require('../src/ai');
+const {
+  detectIntent,
+  parseRecipe,
+  suggestMeals,
+  generateAssistantReply,
+} = require('../src/ai');
 
 const aiKeys = ['GROQ_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY'];
 
@@ -25,13 +30,81 @@ test('intent fallback handles common phrasing but recipe generation fails clearl
   await withEnv({}, async () => {
     const intent = await detectIntent('I am planning of making panner butter masal today');
     const choice = await detectIntent('I want to eat paneer butter masala');
+    const grocery = await detectIntent('Order milk and eggs from Instamart');
+    const greeting = await detectIntent('Hello there');
+    const preference = await detectIntent('Find me something to order', [], { dietary_preference: 'vegetarian' });
+    const chicken = await detectIntent('I want to cook chicken curry', [], { dietary_preference: 'vegetarian' });
+    const dineout = await detectIntent('Find dineout restaurants rated 4.5 stars within 5 km under ₹800');
+    const servings = await detectIntent('Make paneer tikka for 4 people, vegetarian and spicy');
+    const recipeFollowUp = await detectIntent(
+      'Tell me something spicier',
+      [{ role: 'assistant', content: 'Here is one option.', intent: 'recipe_cart' }],
+      { dietary_preference: 'vegetarian' }
+    );
 
     assert.equal(intent.intent, 'recipe_cart');
     assert.equal(intent.dish, 'paneer butter masala');
     assert.equal(choice.intent, 'choose_food_mode');
+    assert.equal(grocery.intent, 'order_grocery');
+    assert.equal(greeting.intent, 'general');
+    assert.equal(preference.dietary, 'vegetarian');
+    assert.equal(chicken.dietary, null);
+    assert.equal(dineout.intent, 'dineout');
+    assert.equal(dineout.min_rating, 4.5);
+    assert.equal(dineout.max_distance_km, 5);
+    assert.equal(dineout.budget_inr, 800);
+    assert.equal(servings.servings, 4);
+    assert.equal(servings.dietary, 'vegetarian');
+    assert.equal(servings.spice_level, 'spicy');
+    assert.equal(recipeFollowUp.intent, 'recipe_cart');
+    assert.equal(recipeFollowUp.dietary, 'vegetarian');
     await assert.rejects(parseRecipe('panner butter masal', 2), {
       code: 'AI_PROVIDER_UNAVAILABLE',
     });
+  });
+});
+
+test('assistant reply generation uses verified results and never invents a fallback match', async () => {
+  await withEnv({}, async () => {
+    const reply = await generateAssistantReply({
+      userMessage: 'Find me a dosa under ₹200',
+      intent: { intent: 'order_food', dish: 'dosa', budget_inr: 200 },
+      results: [],
+      source: 'swiggy',
+    });
+
+    assert.match(reply.reply, /couldn't find matching food/i);
+    assert.equal(reply.reply_source, 'template');
+    assert.doesNotMatch(reply.reply, /Butter Chicken|Paradise|₹189/);
+  });
+});
+
+test('assistant reply AI receives the actual verified result context', async () => {
+  await withEnv({ GROQ_API_KEY: 'test-key' }, async () => {
+    let requestBody;
+    axios.post = async (_url, body) => {
+      requestBody = body;
+      return { data: { choices: [{ finish_reason: 'stop', message: { content: 'I found a dosa for ₹120.' } }] } };
+    };
+
+    const result = await generateAssistantReply({
+      userMessage: 'Find me a dosa',
+      intent: { intent: 'order_food', dish: 'dosa' },
+      results: [
+        { name: 'Masala Dosa', price: 120, rating: 4.5 },
+        { name: 'Unpriced Dosa', price: null, rating: null },
+      ],
+      source: 'swiggy',
+      history: [{ role: 'assistant', content: 'Would you prefer South Indian food?' }],
+    });
+
+    assert.equal(result.reply, 'I found a dosa for ₹120.');
+    assert.equal(result.reply_source, 'ai');
+    assert.match(requestBody.messages[1].content, /Masala Dosa/);
+    assert.match(requestBody.messages[1].content, /South Indian food/);
+    const replyContext = JSON.parse(requestBody.messages[1].content);
+    assert.equal(replyContext.verified_results[1].price, null);
+    assert.equal(replyContext.verified_results[1].rating, null);
   });
 });
 

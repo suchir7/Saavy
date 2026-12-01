@@ -386,16 +386,31 @@ Use an Expo Go build compatible with SDK 58. On Android, install it from the [of
 3. Copy the URI into `DATABASE_URL` and set `DB_SSL=true`.
 4. All 16 tables and indexes are auto-created on backend startup via `src/models/migrate.js`.
 
-### 2. Deploy Backend (Render / Railway)
-1. Push repository to GitHub (`.env` files are gitignored).
-2. Create a Web Service on **Render** (or **Railway**) pointing to `savvy-final-backend/` (using Node `npm start` or the included `Dockerfile`).
-3. Add environment variables (`DATABASE_URL`, `DB_SSL=true`, `JWT_SECRET`, `GROQ_API_KEY`, `GOOGLE_API_KEY`, production `CORS_ORIGINS` if serving browser clients, and `SWIGGY_CLIENT_ID`/`SWIGGY_CLIENT_SECRET` if issued).
-4. Confirm `https://<your-backend-domain>/health` returns `{"status":"ok",...}` and `/health/ready` returns `{"status":"ready","database":"connected"}`.
+### 2. Deploy Backend (Render or Railway)
+1. Create a web service from the GitHub repository, with the service root set to `savvy-final-backend/` and the included `Dockerfile` as its runtime.
+2. Set `NODE_ENV=production`, `DB_SSL=true`, and `DATABASE_URL` to the Supabase Session Pooler URI with TLS required. Also set `JWT_SECRET` to a new random value and add `GROQ_API_KEY` and `GOOGLE_API_KEY` for live AI features.
+3. Add `SWIGGY_CLIENT_ID` and `SWIGGY_CLIENT_SECRET` only if Swiggy has issued credentials. `CORS_ORIGINS` is only needed for browser-based clients; native mobile requests do not need it.
+4. Deploy the `main` branch and wait for startup migrations to finish. Confirm `https://<your-backend-domain>/health` returns `{"status":"ok",...}` and `/health/ready` returns `{"status":"ready","database":"connected"}`.
 
-### 3. Connect & Package Frontend (EAS Build)
-1. Set `EXPO_PUBLIC_API_URL=https://<your-backend-domain>` in `savvy-final-frontend/.env`.
-2. Build an installable Android preview APK for judges:
+Keep all backend secrets in the hosting provider's environment-variable settings. Do not copy the backend `.env` into the frontend or commit it. The local `.env` files are gitignored.
+
+### 3. Link Expo and build the mobile app (EAS)
+1. In `savvy-final-frontend/`, install or use the EAS CLI and link this app to your Expo account:
    ```bash
-   cd savvy-final-frontend
-   npx eas build -p android --profile preview
+   npx eas-cli@latest login
+   npx eas-cli@latest init
    ```
+   `eas init` writes your Expo project ID into `app.json`; commit that generated ID before building.
+2. In Expo's project environment-variable settings, set `EXPO_PUBLIC_API_URL=https://<your-backend-domain>` for both the `preview` and `production` environments. This public URL is embedded at build time; never put API keys or database credentials in an `EXPO_PUBLIC_` variable.
+3. Build and install an internal Android APK for device testing:
+   ```bash
+   npx eas-cli@latest build --platform android --profile preview
+   ```
+4. After testing, create the Android Play Store bundle:
+   ```bash
+   npx eas-cli@latest build --platform android --profile production
+   ```
+   EAS will manage Android signing credentials. Submit the resulting AAB through Google Play Console. iOS distribution additionally requires an Apple Developer account and App Store Connect setup.
+
+### 4. Production smoke test
+Before sharing the production build, verify registration/login, pantry and household data persistence, recipe generation, text and voice conversations, and behavior when AI/Swiggy services are unavailable. Confirm the app points to the production API URL and that sample results are clearly labelled.

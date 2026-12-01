@@ -43,9 +43,12 @@ const QUICK_PROMPTS = [
 ];
 
 // ── Result Card ───────────────────────────────────────────────────
-function ResultCard({ item, index }: { item: FoodResult; index: number }) {
+function ResultCard({ item, index, isDineout }: { item: FoodResult; index: number; isDineout: boolean }) {
   const anim = useRef(new Animated.Value(0)).current;
   const slideX = useRef(new Animated.Value(20)).current;
+  const details = isDineout
+    ? [item.locality, item.distanceKm != null ? `${item.distanceKm} km away` : null]
+    : [item.cuisine, item.deliveryTime ? `${item.deliveryTime} min` : null, item.rating ? `⭐ ${item.rating}` : null];
 
   useEffect(() => {
     Animated.parallel([
@@ -56,28 +59,23 @@ function ResultCard({ item, index }: { item: FoodResult; index: number }) {
 
   return (
     <Animated.View style={{ opacity: anim, transform: [{ translateX: slideX }] }}>
-      <AnimatedPressable
-        onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-        style={styles.resultCard}
-        scale={0.97}
-      >
+      <View style={styles.resultCard}>
         <View style={styles.resultThumb}>
           <Text style={{ fontSize: 20 }}>{item.emoji}</Text>
         </View>
         <View style={styles.resultInfo}>
           <Text style={styles.resultName}>{item.name}</Text>
-          <Text style={styles.resultMeta}>
-            {item.restaurant} · {item.deliveryTime} min · ⭐ {item.rating}
-          </Text>
-          {item.isBestValue && (
+          <Text style={styles.resultMeta}>{details.filter(Boolean).join(' · ')}</Text>
+          {item.isBestValue && !isDineout && (
             <StatusBadge label="Best value" variant="orange" style={{ marginTop: 4 }} />
           )}
         </View>
         <View style={styles.resultRight}>
-          <Text style={styles.resultPrice}>₹{item.price}</Text>
-          <Text style={styles.resultScore}>score {item.valueScore}</Text>
+          {item.price != null && (
+            <Text style={styles.resultPrice}>₹{item.price}{isDineout ? '/person' : ''}</Text>
+          )}
         </View>
-      </AnimatedPressable>
+      </View>
     </Animated.View>
   );
 }
@@ -116,8 +114,10 @@ function ChatBubble({ msg, isLatest }: { msg: ChatMessage; isLatest: boolean }) 
         </Text>
         {msg.results && msg.results.length > 0 && (
           <View style={styles.resultsList}>
-            <Text style={styles.resultsNote}>Ranked by value — rating × portion ÷ price</Text>
-            {msg.results.map((r, i) => <ResultCard key={r.id} item={r} index={i} />)}
+            <Text style={styles.resultsNote}>
+              {msg.source === 'mock' ? 'Sample matches · not live availability' : 'Matches from Swiggy'}
+            </Text>
+            {msg.results.map((r, i) => <ResultCard key={r.id} item={r} index={i} isDineout={msg.intent === 'dineout'} />)}
           </View>
         )}
       </View>
