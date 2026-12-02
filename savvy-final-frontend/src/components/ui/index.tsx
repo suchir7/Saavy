@@ -173,6 +173,7 @@ const ghStyles = StyleSheet.create({
 interface SocialButtonProps {
   accessibilityLabel: string;
   provider: 'apple' | 'google';
+  disabled?: boolean;
   onPress: () => void;
 }
 const AppleMark = () => (
@@ -190,7 +191,7 @@ const GoogleMark = () => (
   </Svg>
 );
 
-export const SocialButton: React.FC<SocialButtonProps> = ({ accessibilityLabel, provider, onPress }) => {
+export const SocialButton: React.FC<SocialButtonProps> = ({ accessibilityLabel, provider, disabled = false, onPress }) => {
   const anim = useRef(new Animated.Value(1)).current;
   const onIn  = () => Animated.spring(anim, { toValue: 0.97, useNativeDriver: true, friction: 6 }).start();
   const onOut = () => Animated.spring(anim, { toValue: 1,    useNativeDriver: true, friction: 6 }).start();
@@ -200,6 +201,7 @@ export const SocialButton: React.FC<SocialButtonProps> = ({ accessibilityLabel, 
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
         onPressIn={onIn}
         onPressOut={onOut}
+        disabled={disabled}
         activeOpacity={1}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}

@@ -62,8 +62,8 @@ export default function SignInScreen({ navigation }: Props) {
 
           {/* Social */}
           <View style={styles.socialRow}>
-            <SocialButton accessibilityLabel="Continue with Apple" provider="apple" onPress={() => Alert.alert('Not available yet', 'Apple sign-in is not configured. Please use email and password.')} />
-            <SocialButton accessibilityLabel="Continue with Google" provider="google" onPress={() => Alert.alert('Not available yet', 'Google sign-in is not configured. Please use email and password.')} />
+            <SocialButton accessibilityLabel="Continue with Apple" provider="apple" disabled={isLoading} onPress={() => Alert.alert('Coming soon', 'Apple sign-in is coming soon.')} />
+            <SocialButton accessibilityLabel="Continue with Google" provider="google" disabled={isLoading} onPress={() => Alert.alert('Coming soon', 'Google sign-in is coming soon.')} />
           </View>
 
           <OrDivider label="or sign in with email" />

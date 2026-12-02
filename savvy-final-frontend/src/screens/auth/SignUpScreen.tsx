@@ -115,12 +115,14 @@ export default function SignUpScreen({ navigation }: Props) {
             <SocialButton
               accessibilityLabel="Continue with Apple"
               provider="apple"
-              onPress={() => Alert.alert('Not available yet', 'Apple sign-up is not configured. Please use email and password.')}
+              disabled={isLoading}
+              onPress={() => Alert.alert('Coming soon', 'Apple sign-in is coming soon.')}
             />
             <SocialButton
               accessibilityLabel="Continue with Google"
               provider="google"
-              onPress={() => Alert.alert('Not available yet', 'Google sign-up is not configured. Please use email and password.')}
+              disabled={isLoading}
+              onPress={() => Alert.alert('Coming soon', 'Google sign-in is coming soon.')}
             />
           </View>
 
