@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  View, Text, StyleSheet, Animated, Platform, StatusBar,
+  View, Text, StyleSheet, Animated, Platform, StatusBar, Image,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
@@ -70,9 +70,7 @@ export default function SplashScreen({ navigation }: Props) {
       <SafeAreaView style={styles.top} edges={['top']}>
         <View style={styles.brandLockup}>
           <Animated.View style={[styles.iconWrap, { opacity: logoOpacity, transform: [{ translateY: logoTranslY }] }]}>
-            <LinearGradient colors={['#FF8754', '#E84F25']} style={styles.iconGradient}>
-              <Text style={styles.iconText}>S</Text>
-            </LinearGradient>
+            <Image source={require('../../../assets/logo-mark.png')} style={styles.logoMark} resizeMode="contain" />
           </Animated.View>
           <Animated.Text style={[
             styles.wordmark,
@@ -206,16 +204,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xl,
   },
   brandLockup: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm },
-  iconWrap: { marginRight: 11 },
-  iconGradient: {
-    width: 54, height: 54, borderRadius: 17,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.7)',
-  },
-  iconText: {
-    fontFamily: Typography.display,
-    fontSize: 29, color: '#fff', letterSpacing: -1,
-  },
+  iconWrap: { width: 52, height: 72, marginRight: 11 },
+  logoMark: { width: '100%', height: '100%' },
   wordmark: {
     fontFamily: Typography.display,
     fontSize: 36, color: Colors.ink,

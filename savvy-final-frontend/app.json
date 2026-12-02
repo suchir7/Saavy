@@ -5,6 +5,9 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
     "userInterfaceStyle": "light",
     "scheme": "savvy",
     "platforms": [
@@ -25,7 +28,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0C0C0E"
+        "backgroundColor": "#FAF9F8"
       },
       "package": "com.savvy.app",
       "permissions": [
@@ -47,7 +50,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
+          "icon": "./assets/notification-icon.png",
           "color": "#FF6428"
         }
       ],
@@ -57,7 +60,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0C0C0E",
+          "backgroundColor": "#FAF9F8",
           "image": "./assets/splash-icon.png",
           "imageWidth": 200
         }

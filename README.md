@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./savvy-final-frontend/assets/icon.png" alt="Savvy app icon" width="112" />
+  <img src="./savvy-final-frontend/assets/logo-mark.png" alt="Savvy logo" width="88" />
 </p>
 
 <h1 align="center">Savvy</h1>
