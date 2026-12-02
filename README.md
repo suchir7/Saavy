@@ -380,17 +380,26 @@ Use an Expo Go build compatible with SDK 58. On Android, install it from the [of
 
 ## Cloud Deployment Guide
 
+### Current deployment status
+- **Backend:** Deployed on Render at [`https://savvy-u3i0.onrender.com`](https://savvy-u3i0.onrender.com). `/health` is healthy and `/health/ready` confirms the Supabase database connection. The API root `/` intentionally returns `404`; it is not a website.
+- **Android preview:** The EAS preview APK has been installed and verified on a physical Android device.
+- **Expo:** The `suchir/savvy` EAS project is linked, and `EXPO_PUBLIC_API_URL` is configured for the `preview` and `production` environments.
+- **Still pending:** Production Android build and store submission. Browser-based access is not currently deployed; the app targets iOS and Android.
+- **Authentication:** Email and password are available. Google and Apple sign-in currently show a “Coming soon” message.
+
 ### 1. Supabase Database Setup
 1. Create a project on [Supabase](https://supabase.com).
 2. Open **Project Settings → Database → Connection string → URI** and choose **Session Pooler** (IPv4-compatible for Render/Railway).
 3. Copy the URI into `DATABASE_URL` and set `DB_SSL=true`.
 4. All 16 tables and indexes are auto-created on backend startup via `src/models/migrate.js`.
 
-### 2. Deploy Backend (Render or Railway)
+### 2. Deploy Backend (Render)
 1. Create a web service from the GitHub repository, with the service root set to `savvy-final-backend/` and the included `Dockerfile` as its runtime.
 2. Set `NODE_ENV=production`, `DB_SSL=true`, and `DATABASE_URL` to the Supabase Session Pooler URI with TLS required. Also set `JWT_SECRET` to a new random value and add `GROQ_API_KEY` and `GOOGLE_API_KEY` for live AI features.
 3. Add `SWIGGY_CLIENT_ID` and `SWIGGY_CLIENT_SECRET` only if Swiggy has issued credentials. `CORS_ORIGINS` is only needed for browser-based clients; native mobile requests do not need it.
 4. Deploy the `main` branch and wait for startup migrations to finish. Confirm `https://<your-backend-domain>/health` returns `{"status":"ok",...}` and `/health/ready` returns `{"status":"ready","database":"connected"}`.
+
+If Supabase TLS verification reports a self-signed certificate, add the Supabase CA certificate as a Render Secret File (for example, `supabase-ca.crt`) and set `DB_SSL_CA_PATH=/etc/secrets/supabase-ca.crt`. Keep certificate verification enabled.
 
 Keep all backend secrets in the hosting provider's environment-variable settings. Do not copy the backend `.env` into the frontend or commit it. The local `.env` files are gitignored.
 
@@ -401,7 +410,7 @@ Keep all backend secrets in the hosting provider's environment-variable settings
    npx eas-cli@latest init
    ```
    `eas init` writes your Expo project ID into `app.json`; commit that generated ID before building.
-2. In Expo's project environment-variable settings, set `EXPO_PUBLIC_API_URL=https://<your-backend-domain>` for both the `preview` and `production` environments. This public URL is embedded at build time; never put API keys or database credentials in an `EXPO_PUBLIC_` variable.
+2. In Expo's project environment-variable settings, set `EXPO_PUBLIC_API_URL=https://<your-backend-domain>` for both the `preview` and `production` environments. For the current Render deployment, use `https://savvy-u3i0.onrender.com`. This public URL is embedded at build time; never put API keys or database credentials in an `EXPO_PUBLIC_` variable.
 3. Build and install an internal Android APK for device testing:
    ```bash
    npx eas-cli@latest build --platform android --profile preview
